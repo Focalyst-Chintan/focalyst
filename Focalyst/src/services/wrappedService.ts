@@ -3,7 +3,7 @@ import { getCoalescedSession } from '../utils/supabase';
 export function isWrappedWindowActive(now: Date = new Date()): boolean {
   const month = now.getMonth();
   const day = now.getDate();
-  return (month === 11 && day === 31) || (month === 0 && day >= 1 && day <= 5);
+  return (month === 11 && day >= 4) || (month === 0 && day >= 1 && day <= 5);
 }
 
 export type WrappedArchetypeKey =
@@ -154,7 +154,7 @@ export const SAMPLE_WRAPPED_PAYLOAD: WrappedPayload = {
   year: 2026,
   timezone: 'Asia/Kolkata',
   window: {
-    unlockAt: '2026-12-31T06:30:00.000Z',
+    unlockAt: '2026-12-04T00:00:00+05:30',
     expiresAt: '2027-01-05T18:29:59.999Z',
   },
   tasks: {
@@ -230,7 +230,7 @@ export async function fetchYearWrapped(options?: {
   baseUrl?: string;
 }): Promise<WrappedFetchResult> {
   const year = options?.year ?? 2026;
-  const preview = options?.preview ?? true;
+  const preview = options?.preview ?? false;
   const baseUrl = (options?.baseUrl || getWrappedApiBaseUrl()).replace(/\/+$/, '');
 
   try {
@@ -262,7 +262,7 @@ export async function fetchYearWrapped(options?: {
         status: 'locked',
         unlockAt: json?.unlock_at,
         expiresAt: json?.expires_at,
-        message: json?.error || 'Your Year Wrapped unlocks on December 31.',
+        message: json?.error || 'Your Year Wrapped unlocks on December 4.',
       };
     }
     if (res.status === 410) {

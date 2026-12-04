@@ -43,7 +43,11 @@ import { ScreenSkeleton, ErrorRetryBanner } from '../../components/ui/ScreenSkel
 import { AtmosphericScreenBackground } from '../../components/AtmosphericScreenBackground';
 import { SegmentedToggle } from '../../components/ui/SegmentedToggle';
 import { TactilePressable } from '../../components/ui/TactilePressable';
-import { fetchYearWrapped, isWrappedWindowActive } from '../../src/services/wrappedService';
+import {
+  fetchYearWrapped,
+  hasMeaningfulWrappedActivity,
+  isWrappedWindowActive,
+} from '../../src/services/wrappedService';
 
 export default function InsightsTab() {
   const { t } = useTranslation();
@@ -70,7 +74,7 @@ export default function InsightsTab() {
   
   // Theme State
   const [isDarkMode, setIsDarkMode] = useState(true);
-  const [wrappedAvailable, setWrappedAvailable] = useState(() => isWrappedWindowActive());
+  const [wrappedAvailable, setWrappedAvailable] = useState(false);
 
   // Local YYYY-MM-DD Date Formatter (Prevents UTC midnight backward shift)
   const formatLocalYMD = (d: Date = new Date()): string =>
@@ -104,7 +108,9 @@ export default function InsightsTab() {
         fetchYearWrapped({ year: 2026, preview: false })
           .then((res) => {
             if (isMounted) {
-              setWrappedAvailable(res.status === 'ready');
+              setWrappedAvailable(
+                res.status === 'ready' && hasMeaningfulWrappedActivity(res.data.payload)
+              );
             }
           })
           .catch(() => {
@@ -463,7 +469,7 @@ export default function InsightsTab() {
         keyboardShouldPersistTaps="handled"
         scrollEnabled={true}
       >
-        {/* 2026 Year Wrapped Entry Card (Dec 31 – Jan 5 only) */}
+        {/* 2026 Year Wrapped Entry Card (Dec 4 – Jan 5) */}
         {isWrappedWindowActive() && wrappedAvailable && (
           <TouchableOpacity
             activeOpacity={0.9}
@@ -500,7 +506,7 @@ export default function InsightsTab() {
                   Your 2026 Wrapped is Here
                 </Text>
                 <Text style={{ color: 'rgba(226, 232, 240, 0.78)', fontSize: 12 }}>
-                  Open your Dec 31 – Jan 5 annual story
+                  Open your Dec 4 – Jan 5 annual story
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#3DC8FF" />

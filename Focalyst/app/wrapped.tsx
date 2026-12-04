@@ -66,7 +66,7 @@ export default function WrappedScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ year?: string; preview?: string }>();
   const year = Number(params.year) || 2026;
-  const preview = params.preview !== 'false';
+  const preview = params.preview === 'true' || params.preview === '1';
 
   const [loading, setLoading] = useState(true);
   const [livePayload, setLivePayload] = useState<WrappedPayload | null>(null);
