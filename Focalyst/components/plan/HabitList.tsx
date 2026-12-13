@@ -16,6 +16,7 @@ import {
   AppState,
 } from 'react-native';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { awardXP } from '../../src/utils/xpService';
@@ -360,23 +361,12 @@ export default function HabitList({
   };
 
   const fetchAllHabitLogs = async () => {
-    const pageSize = 1000;
-    let from = 0;
-    const allLogs: any[] = [];
-    while (true) {
-      const { data, error } = await supabase
-        .from('habit_logs')
-        .select('id, habit_id, completed_date')
-        .eq('user_id', userId)
-        .order('completed_date', { ascending: false })
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      allLogs.push(...data);
-      if (data.length < pageSize) break;
-      from += pageSize;
-    }
-    return allLogs;
+    const { logs } = await apiFetch<{ logs: any[] }>('/api/habits/log');
+    return (logs || []).map((l: any) => ({
+      id: l.id,
+      habit_id: l.habit_id,
+      completed_date: String(l.completed_date || '').slice(0, 10),
+    }));
   };
 
   const fetchHabits = async (forceRefresh: boolean = false) => {
@@ -384,17 +374,11 @@ export default function HabitList({
     try {
       if (habitsRef.current.length === 0) setLoading(true);
 
-      // Direct query from Supabase habits + paginated habit_logs ordered descending
-      const [habitRes, logData] = await Promise.all([
-        supabase
-          .from('habits')
-          .select('*')
-          .eq('user_id', userId)
-          .order('position', { ascending: true }),
+      const [{ habits: habitRows }, logData] = await Promise.all([
+        apiFetch<{ habits: any[] }>('/api/habits'),
         fetchAllHabitLogs(),
       ]);
-
-      if (habitRes.error) throw habitRes.error;
+      const habitRes = { data: habitRows || [] };
 
       // Filter in JS so habits with is_active = true or null are safely included
       const activeHabits = (habitRes.data || []).filter(
@@ -566,57 +550,37 @@ export default function HabitList({
       }
 
       if (nextStatus) {
-        const { error: upsertError } = await supabase
-          .from('habit_logs')
-          .upsert(
-            [{ habit_id: id, user_id: userId, completed_date: today }],
-            { onConflict: 'habit_id,completed_date', ignoreDuplicates: true }
-          );
+        await apiFetch('/api/habits/log', {
+          method: 'POST',
+          body: JSON.stringify({ habit_id: id, completed_date: today }),
+        });
 
-        if (upsertError) {
-          if (upsertError.code === '42P10') {
-            const { data: existingLog } = await supabase
-              .from('habit_logs')
-              .select('id')
-              .eq('habit_id', id)
-              .eq('completed_date', today)
-              .limit(1);
-            if (!existingLog || existingLog.length === 0) {
-              const { error: insertError } = await supabase
-                .from('habit_logs')
-                .insert([{ habit_id: id, user_id: userId, completed_date: today }]);
-              if (insertError && insertError.code !== '23505') throw insertError;
-            }
-          } else if (upsertError.code !== '23505') {
-            throw upsertError;
-          }
-        }
-
-        const { error: habitError } = await supabase
-          .from('habits')
-          .update({ current_streak: nextStreak, longest_streak: nextBestStreak })
-          .eq('id', id);
-
-        if (habitError) throw habitError;
+        await apiFetch('/api/habits', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            id,
+            current_streak: nextStreak,
+            longest_streak: nextBestStreak,
+          }),
+        });
 
         // Award XP for habit completion
         awardXP(5, 'Habit Logged');
         void recordMilestoneForReview('habit');
       } else {
-        const { error: logError } = await supabase
-          .from('habit_logs')
-          .delete()
-          .eq('habit_id', id)
-          .eq('completed_date', today);
+        await apiFetch(
+          `/api/habits/log?habit_id=${encodeURIComponent(id)}&completed_date=${encodeURIComponent(today)}`,
+          { method: 'DELETE' }
+        );
 
-        if (logError) throw logError;
-
-        const { error: habitError } = await supabase
-          .from('habits')
-          .update({ current_streak: nextStreak, longest_streak: nextBestStreak })
-          .eq('id', id);
-
-        if (habitError) throw habitError;
+        await apiFetch('/api/habits', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            id,
+            current_streak: nextStreak,
+            longest_streak: nextBestStreak,
+          }),
+        });
       }
       DeviceEventEmitter.emit(HABIT_GROUP_UPDATED_EVENT);
     } catch (e) {

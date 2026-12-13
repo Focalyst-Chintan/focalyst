@@ -11,7 +11,7 @@ import {
   Pressable,
   DeviceEventEmitter,
 } from 'react-native';
-import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import DraggableFlatList, { ScaleDecorator } from 'react-native-draggable-flatlist';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -80,13 +80,7 @@ export default function TodoList({
 
   const fetchTasks = async () => {
     try {
-      const { data } = await supabase
-        .from('tasks')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('is_completed', false)
-        .order('position', { ascending: true })
-        .order('created_at', { ascending: false });
+      const { tasks: data } = await apiFetch<{ tasks: any[] }>('/api/tasks?status=open');
       if (data) {
         const seen = new Set<string>();
         const unique = data.filter((t: any) => {
@@ -106,18 +100,14 @@ export default function TodoList({
 
   const syncTaskOrder = async (newOrderData: any[]) => {
     try {
-      const updates = newOrderData.map((task, index) => ({
-        id: task.id,
-        user_id: userId,
-        title: task.title,
-        position: index,
-      }));
-
-      const { error } = await supabase
-        .from('tasks')
-        .upsert(updates, { onConflict: 'id' });
-
-      if (error) throw error;
+      await Promise.all(
+        newOrderData.map((task, index) =>
+          apiFetch('/api/tasks', {
+            method: 'PATCH',
+            body: JSON.stringify({ id: task.id, position: index }),
+          })
+        )
+      );
     } catch (e) {
       console.error('Error syncing task order:', e);
     }
@@ -149,14 +139,10 @@ export default function TodoList({
       // 2. Set new timeout for 3500ms
       const timeoutId = setTimeout(async () => {
         try {
-          const { error } = await supabase
-            .from('tasks')
-            .update({
-              is_completed: true,
-              completed_at: new Date().toISOString(),
-            })
-            .eq('id', id);
-          if (error) throw error;
+          await apiFetch('/api/tasks', {
+            method: 'PATCH',
+            body: JSON.stringify({ id, is_completed: true }),
+          });
           
           // Remove from local list after the delay completes
           setTasks(prev => prev.filter(t => t.id !== id));
@@ -179,14 +165,10 @@ export default function TodoList({
 
       // Update in Supabase immediately to active status
       try {
-        const { error } = await supabase
-          .from('tasks')
-          .update({
-            is_completed: false,
-            completed_at: null,
-          })
-          .eq('id', id);
-        if (error) throw error;
+        await apiFetch('/api/tasks', {
+          method: 'PATCH',
+          body: JSON.stringify({ id, is_completed: false }),
+        });
       } catch (e) {
         console.error('Error unchecking task:', e);
         // Rollback local state on error
@@ -203,18 +185,15 @@ export default function TodoList({
       const taskId = Crypto.randomUUID();
       const newTask = {
         id: taskId,
-        user_id: userId,
         title: newTitle.trim(),
         is_completed: false,
         tags: [],
         position: 0,
       };
-      const { data, error } = await supabase
-        .from('tasks')
-        .upsert([newTask], { onConflict: 'id' })
-        .select();
-      if (error) throw error;
-      const created = (data && data[0]) ? data[0] : newTask;
+      const { task: created } = await apiFetch<{ task: any }>('/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify(newTask),
+      });
       setTasks(prev => {
         const remaining = prev.filter(t => t.id !== created.id);
         return [created, ...remaining];
@@ -231,8 +210,7 @@ export default function TodoList({
   const handleDeleteTask = async (id: string) => {
     setTasks(prev => prev.filter(t => t.id !== id));
     try {
-      const { error } = await supabase.from('tasks').delete().eq('id', id);
-      if (error) throw error;
+      await apiFetch(`/api/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to delete task');
       fetchTasks();

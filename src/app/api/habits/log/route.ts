@@ -2,6 +2,7 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import {
+  AzureOwnershipError,
   logHabit,
   deleteHabitLog,
   getHabitLogsByUser,
@@ -61,6 +62,9 @@ export async function POST(req: NextRequest) {
     const log = await logHabit(auth.user.id, habit_id, completed_date);
     return NextResponse.json({ log }, { status: 200, headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[habits:log:post]', err?.message || err);
     return NextResponse.json({ error: 'Failed to log habit' }, { status: 500, headers: cors });
   }

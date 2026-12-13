@@ -1,4 +1,5 @@
 import { localDateStr } from '@/lib/utils/date';
+import { apiFetch } from '@/lib/api/client';
 import { createClient } from '@/lib/supabase';
 import { emitDataChanged } from '@/lib/events';
 import { awardXP } from '@/lib/xp/award';
@@ -138,50 +139,25 @@ export async function recordFocusSession(s: FocusSession, isRetry = false): Prom
     const day = localDateStr(new Date(s.startedAt));
     const focusMinsToAdd = Math.floor(s.minutes);
 
-    // 1) Insert pomodoro_sessions row
-    let insertSuccess = false;
+    // 1) Insert pomodoro_sessions row into Azure PostgreSQL via /api/focus-sessions
+    await apiFetch('/api/focus-sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        focus_minutes: focusMinsToAdd,
+        break_minutes: 0,
+        sets_planned: 4,
+        sets_completed: 1,
+        started_at: new Date(s.startedAt).toISOString(),
+        completed_at: new Date().toISOString(),
+        was_completed: true,
+        task_id: s.taskId || null,
+      }),
+    });
+
+    // 2) Best-effort daily_focus_activity reconciliation
     try {
-      const { error: insertErr } = await supabase.from('pomodoro_sessions').insert([
-        {
-          user_id: user.id,
-          focus_minutes: focusMinsToAdd,
-          break_minutes: 0,
-          sets_planned: 4,
-          sets_completed: 1,
-          started_at: new Date(s.startedAt).toISOString(),
-          was_completed: true,
-          task_id: s.taskId || null,
-        },
-      ]);
-      if (insertErr) throw insertErr;
-      insertSuccess = true;
-    } catch (firstErr: any) {
-      // Fallback without task_id if column missing in table
-      const { error: fallbackErr } = await supabase.from('pomodoro_sessions').insert([
-        {
-          user_id: user.id,
-          focus_minutes: focusMinsToAdd,
-          break_minutes: 0,
-          sets_planned: 4,
-          sets_completed: 1,
-          started_at: new Date(s.startedAt).toISOString(),
-          was_completed: true,
-        },
-      ]);
-      if (fallbackErr) {
-        console.error('Failed to insert pomodoro_sessions:', fallbackErr);
-        showFocusToast(`Couldn't save focus session: ${fallbackErr.message}`, 'error');
-        throw fallbackErr;
-      }
-      insertSuccess = true;
-    }
-
-    if (!insertSuccess) {
-      throw new Error('Could not insert pomodoro session');
-    }
-
-    // 2) Reconcile the day instead of blind increment
-    await reconcileDailyFocus(day, user.id);
+      await reconcileDailyFocus(day, user.id);
+    } catch {}
 
     // 3) Mark saved in localStorage and clear pending focus
     try {

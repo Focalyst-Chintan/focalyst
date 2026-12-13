@@ -1,7 +1,7 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
-import { getNoteById, deleteNote, upsertNote } from '@/lib/server/azure-db';
+import { AzureOwnershipError, getNoteById, deleteNote, upsertNote } from '@/lib/server/azure-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,6 +77,9 @@ export async function PATCH(
     });
     return NextResponse.json({ note }, { headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[notes:id:patch]', err?.message || err);
     return NextResponse.json({ error: 'Failed to update note' }, { status: 500, headers: cors });
   }

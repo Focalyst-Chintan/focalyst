@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { useAuth } from '@/context/AuthContext'
 import { FREE_TIER_LIMITS, isFreePlan } from '@/lib/featureGates'
 import { localDateStr } from '@/lib/utils/date'
@@ -12,6 +13,7 @@ import { useData } from '@/lib/data/useData'
 import { useSWRConfig } from 'swr'
 import { useToast } from '@/components/desktop/ui/Toast'
 import { calculateHabitStreak } from '@/lib/habits/streak'
+import { syncStreakBadges } from '@/lib/badges/milestones'
 
 // ── Types ──
 export interface TaskItem {
@@ -32,6 +34,7 @@ export interface HabitItem {
     id: string
     name: string
     current_streak: number
+    longest_streak?: number
     completed_today: boolean
     start_date: string
     end_date: string
@@ -127,21 +130,10 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     const pendingDeleteHabits = useRef<Map<string, { item: HabitItem; timeoutId: ReturnType<typeof setTimeout> }>>(new Map())
     const pendingDeleteReminders = useRef<Map<string, { item: Reminder; timeoutId: ReturnType<typeof setTimeout> }>>(new Map())
 
-    // ── Fetchers for SWR ──
+    // ── Fetchers for SWR (Azure PostgreSQL via /api/*) ──
     const fetchTasksFromDb = useCallback(async (): Promise<TaskItem[]> => {
         if (!user) return MOCK_TASKS
-        const supabase = createClient()
-        const { data: taskData, error: taskError } = await supabase
-            .from('tasks')
-            .select('id, title, is_completed, due_date, completed_at, tags, priority, reminder_time')
-            .eq('user_id', user.id)
-            .order('created_at', { ascending: false })
-            .limit(100)
-
-        if (taskError) {
-            console.error("[SUPABASE FETCH ERROR]:", taskError.message, taskError.details)
-            throw taskError
-        }
+        const { tasks: taskData } = await apiFetch<{ tasks: any[] }>('/api/tasks?limit=100')
 
         type DbTask = {
             id: string
@@ -176,19 +168,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
 
     const fetchHabitsFromDb = useCallback(async (): Promise<HabitItem[]> => {
         if (!user) return MOCK_HABITS
-        const supabase = createClient()
-        const { data: habitData, error: habitError } = await supabase
-            .from('habits')
-            .select('id, name, current_streak, frequency, custom_days, reminder_time, position, created_at, icon, color')
-            .eq('user_id', user.id)
-            .eq('is_active', true)
-            .order('position', { ascending: true })
-            .limit(20)
-
-        if (habitError) {
-            console.error("[SUPABASE FETCH ERROR]:", habitError.message, habitError.details)
-            throw habitError
-        }
+        const { habits: habitData } = await apiFetch<{ habits: any[] }>('/api/habits?active=true')
 
         const habitIds = (habitData || []).map((h: any) => h.id)
         const todayCompletions: string[] = []
@@ -200,40 +180,40 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                 return d < min ? d : min
             }, todayStr())
 
-            const { data: logData, error: logError } = await supabase
-                .from('habit_logs')
-                .select('habit_id, completed_date')
-                .in('habit_id', habitIds)
-                .gte('completed_date', earliestCreated)
-
-            if (logError) {
-                console.error("[SUPABASE FETCH ERROR]:", logError.message, logError.details)
-                throw logError
-            }
+            const { logs: logData } = await apiFetch<{ logs: any[] }>(
+                `/api/habits/log?since=${encodeURIComponent(earliestCreated)}`
+            )
 
             const today = todayStr()
             for (const log of logData || []) {
-                if (log.completed_date === today) {
+                const cDate = String(log.completed_date || '').slice(0, 10)
+                if (cDate === today) {
                     todayCompletions.push(log.habit_id)
                 }
                 if (!habitCompletions[log.habit_id]) {
                     habitCompletions[log.habit_id] = []
                 }
-                habitCompletions[log.habit_id].push(log.completed_date)
+                habitCompletions[log.habit_id].push(cDate)
             }
         }
 
-        return (habitData || []).map((h: any) => {
+        let maxHabitStreak = 0
+        const mappedHabits = (habitData || []).map((h: any) => {
             const completedDates = habitCompletions[h.id] || []
-            const { currentStreak } = calculateHabitStreak(
+            const { currentStreak, bestStreak } = calculateHabitStreak(
                 { frequency: h.frequency, custom_days: h.custom_days },
                 completedDates,
                 todayStr()
             )
+            const longestStreak = Math.max(Number(h.longest_streak || 0), bestStreak, currentStreak)
+            if (longestStreak > maxHabitStreak) {
+                maxHabitStreak = longestStreak
+            }
             return {
                 id: h.id,
                 name: h.name,
                 current_streak: currentStreak,
+                longest_streak: longestStreak,
                 completed_today: todayCompletions.includes(h.id),
                 start_date: '',
                 end_date: '',
@@ -248,13 +228,48 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                 color: h.color || '#3B82F6',
             }
         })
+
+        if (maxHabitStreak > 0) {
+            void syncStreakBadges(maxHabitStreak, user.id)
+        }
+
+        return mappedHabits
+    }, [user])
+
+    const fetchRemindersFromDb = useCallback(async (): Promise<Reminder[]> => {
+        if (!user) return MOCK_REMINDERS
+        try {
+            const { reminders: data } = await apiFetch<{ reminders: any[] }>('/api/reminders?limit=100')
+            const normalizeRepeat = (raw?: string | null): Reminder['repeat'] => {
+                const v = String(raw || 'never').trim().toLowerCase()
+                if (v === 'daily' || v === 'every day') return 'daily'
+                if (v === 'weekly' || v === 'every week') return 'weekly'
+                if (v === 'monthly' || v === 'every month') return 'monthly'
+                return 'never'
+            }
+
+            return (data || []).map((r: any) => ({
+                id: String(r.id),
+                title: String(r.title || 'Untitled'),
+                date: String(r.day || r.reminder_date || todayStr()).slice(0, 10),
+                start_time: String(r.start_time || '08:00 AM'),
+                end_time: String(r.end_time || '09:00 AM'),
+                all_day: Boolean(r.all_day),
+                repeat: normalizeRepeat(r.repeat || r.repeat_mode),
+            }))
+        } catch (remErr: any) {
+            console.warn('[REMINDERS FETCH WARNING]:', remErr?.message || remErr)
+            return MOCK_REMINDERS
+        }
     }, [user])
 
     const tasksKey = user ? `tasks:${user.id}` : null
     const habitsKey = user ? `habits:${user.id}` : null
+    const remindersKey = user ? `reminders:${user.id}` : null
 
     const { data: cachedTasks, isLoading: tasksLoading, mutate: mutateTasks } = useData<TaskItem[]>(tasksKey, fetchTasksFromDb)
     const { data: cachedHabits, isLoading: habitsLoading, mutate: mutateHabits } = useData<HabitItem[]>(habitsKey, fetchHabitsFromDb)
+    const { data: cachedReminders, mutate: mutateReminders } = useData<Reminder[]>(remindersKey, fetchRemindersFromDb)
 
     useEffect(() => {
         if (!user) {
@@ -268,13 +283,14 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         setUseSupabase(true)
         if (cachedTasks) setTasks(cachedTasks)
         if (cachedHabits) setHabits(cachedHabits)
+        if (cachedReminders) setReminders(cachedReminders)
         setLoading(tasksLoading || habitsLoading)
-    }, [user, cachedTasks, cachedHabits, tasksLoading, habitsLoading])
+    }, [user, cachedTasks, cachedHabits, cachedReminders, tasksLoading, habitsLoading])
 
     const fetchData = useCallback(async () => {
         if (!user) return
-        await Promise.all([mutateTasks(), mutateHabits()])
-    }, [user, mutateTasks, mutateHabits])
+        await Promise.all([mutateTasks(), mutateHabits(), mutateReminders()])
+    }, [user, mutateTasks, mutateHabits, mutateReminders])
 
     useEffect(() => {
         const unsub = onDataChanged(['task', 'habit', 'reminder'], () => {
@@ -320,28 +336,20 @@ export function PlanProvider({ children }: { children: ReactNode }) {
 
     // ── Task CRUD ──
     const addTask = async (task: Omit<TaskItem, 'id'>) => {
-        if (useSupabase) {
+        if (useSupabase && user) {
             try {
-                const supabase = createClient()
-                const { data: { user } } = await supabase.auth.getUser()
-                if (!user) throw new Error('Not authenticated')
-
                 const taskId = crypto.randomUUID()
-                const { data, error: insertError } = await supabase
-                    .from('tasks')
-                    .upsert({
+                const { task: data } = await apiFetch<{ task: any }>('/api/tasks', {
+                    method: 'POST',
+                    body: JSON.stringify({
                         id: taskId,
-                        user_id: user.id,
                         title: task.title.trim(),
                         due_date: task.start_date || null,
                         priority: normalizePriority(task.priority),
                         reminder_time: task.reminders ? new Date().toISOString() : null,
                         tags: task.tags.length > 0 ? task.tags : null,
-                    }, { onConflict: 'id' })
-                    .select()
-                    .single()
-
-                if (insertError) throw insertError
+                    }),
+                })
 
                 const newTaskItem: TaskItem = {
                     id: data.id,
@@ -381,8 +389,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                 await mutate<TaskItem[]>(
                     key,
                     async (current = []) => {
-                        const supabase = createClient()
-                        const dbUpdates: Record<string, unknown> = {}
+                        const dbUpdates: Record<string, unknown> = { id }
                         if (updates.title !== undefined) dbUpdates.title = updates.title.trim()
                         if (updates.is_completed !== undefined) {
                             dbUpdates.is_completed = updates.is_completed
@@ -395,12 +402,10 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                             dbUpdates.reminder_time = updates.reminders ? new Date().toISOString() : null
                         }
 
-                        const { error: updateError } = await supabase
-                            .from('tasks')
-                            .update(dbUpdates)
-                            .eq('id', id)
-
-                        if (updateError) throw updateError
+                        await apiFetch('/api/tasks', {
+                            method: 'PATCH',
+                            body: JSON.stringify(dbUpdates),
+                        })
                         return current.map((t) => (t.id === id ? applyTaskUpdate(t) : t))
                     },
                     {
@@ -433,12 +438,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
             pendingDeleteTasks.current.delete(id)
             if (useSupabase) {
                 try {
-                    const supabase = createClient()
-                    const { error: deleteError } = await supabase
-                        .from('tasks')
-                        .delete()
-                        .eq('id', id)
-                    if (deleteError) throw deleteError
+                    await apiFetch(`/api/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
                     emitDataChanged('task')
                 } catch (err) {
                     console.error('Failed to delete task:', err)
@@ -492,16 +492,11 @@ export function PlanProvider({ children }: { children: ReactNode }) {
             return false
         }
 
-        if (useSupabase) {
+        if (useSupabase && user) {
             try {
-                const supabase = createClient()
-                const { data: { user } } = await supabase.auth.getUser()
-                if (!user) throw new Error('Not authenticated')
-
-                const { data, error: insertError } = await supabase
-                    .from('habits')
-                    .insert({
-                        user_id: user.id,
+                const { habit: data } = await apiFetch<{ habit: any }>('/api/habits', {
+                    method: 'POST',
+                    body: JSON.stringify({
                         name: habit.name.trim(),
                         frequency: habit.all_days ? 'daily' : 'custom',
                         custom_days: habit.all_days ? null : habit.repeat_days,
@@ -509,11 +504,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                         position: habits.length,
                         icon: habit.icon || '🎯',
                         color: habit.color || '#3B82F6',
-                    })
-                    .select()
-                    .single()
-
-                if (insertError) throw insertError
+                    }),
+                })
 
                 setHabits((prev) => [...prev, {
                     id: data.id,
@@ -557,7 +549,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                 const nextCompletedDates = nextCompleted
                     ? Array.from(new Set([...(h.completedDates || []), today]))
                     : (h.completedDates || []).filter((d) => d !== today)
-                const { currentStreak: nextStreak } = calculateHabitStreak(
+                const { currentStreak: nextStreak, bestStreak } = calculateHabitStreak(
                     { frequency: h.all_days ? 'daily' : 'custom', custom_days: h.repeat_days },
                     nextCompletedDates,
                     today
@@ -566,6 +558,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                     ...h,
                     completed_today: nextCompleted,
                     current_streak: nextStreak,
+                    longest_streak: Math.max(h.longest_streak || 0, nextStreak, bestStreak),
                     completedDates: nextCompletedDates,
                 }
             }
@@ -579,39 +572,35 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                     await mutate<HabitItem[]>(
                         key,
                         async (current = []) => {
-                            const supabase = createClient()
                             const toggledHabit = applyToggle(habit)
                             const nextStreak = toggledHabit.current_streak
+                            const nextLongest = Math.max(
+                                habit.longest_streak || 0,
+                                toggledHabit.longest_streak || 0,
+                                nextStreak
+                            )
 
                             if (nextCompleted) {
-                                const { error: upsertErr } = await supabase
-                                    .from('habit_logs')
-                                    .upsert({
-                                        habit_id: id,
-                                        user_id: user.id,
-                                        completed_date: today,
-                                    }, { onConflict: 'habit_id,completed_date' })
-                                if (upsertErr) throw upsertErr
-
-                                const { error: habitErr } = await supabase
-                                    .from('habits')
-                                    .update({ current_streak: nextStreak })
-                                    .eq('id', id)
-                                if (habitErr) throw habitErr
+                                await apiFetch('/api/habits/log', {
+                                    method: 'POST',
+                                    body: JSON.stringify({ habit_id: id, completed_date: today }),
+                                })
                             } else {
-                                const { error: delErr } = await supabase
-                                    .from('habit_logs')
-                                    .delete()
-                                    .eq('habit_id', id)
-                                    .eq('completed_date', today)
-                                if (delErr) throw delErr
-
-                                const { error: habitErr } = await supabase
-                                    .from('habits')
-                                    .update({ current_streak: nextStreak })
-                                    .eq('id', id)
-                                if (habitErr) throw habitErr
+                                await apiFetch(
+                                    `/api/habits/log?habit_id=${encodeURIComponent(id)}&completed_date=${encodeURIComponent(today)}`,
+                                    { method: 'DELETE' }
+                                )
                             }
+
+                            await apiFetch('/api/habits', {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                    id,
+                                    current_streak: nextStreak,
+                                    longest_streak: nextLongest,
+                                }),
+                            })
+                            void syncStreakBadges(nextLongest, user.id)
                             return current.map((x) => applyToggle(x))
                         },
                         {
@@ -638,8 +627,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
 
         if (useSupabase) {
             try {
-                const supabase = createClient()
-                const dbUpdates: Record<string, unknown> = {}
+                const dbUpdates: Record<string, unknown> = { id }
                 if (updates.name !== undefined) dbUpdates.name = updates.name.trim()
                 if (updates.all_days !== undefined) dbUpdates.frequency = updates.all_days ? 'daily' : 'custom'
                 if (updates.repeat_days !== undefined) dbUpdates.custom_days = updates.repeat_days
@@ -649,12 +637,11 @@ export function PlanProvider({ children }: { children: ReactNode }) {
                 if (updates.icon !== undefined) dbUpdates.icon = updates.icon
                 if (updates.color !== undefined) dbUpdates.color = updates.color
 
-                if (Object.keys(dbUpdates).length > 0) {
-                    const { error: updateError } = await supabase
-                        .from('habits')
-                        .update(dbUpdates)
-                        .eq('id', id)
-                    if (updateError) throw updateError
+                if (Object.keys(dbUpdates).length > 1) {
+                    await apiFetch('/api/habits', {
+                        method: 'PATCH',
+                        body: JSON.stringify(dbUpdates),
+                    })
                 }
             } catch (err) {
                 console.error('Failed to update habit:', err)
@@ -674,12 +661,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
             pendingDeleteHabits.current.delete(id)
             if (useSupabase) {
                 try {
-                    const supabase = createClient()
-                    const { error: deleteError } = await supabase
-                        .from('habits')
-                        .delete()
-                        .eq('id', id)
-                    if (deleteError) throw deleteError
+                    await apiFetch(`/api/habits?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
                     emitDataChanged('habit')
                 } catch (err) {
                     console.error('Failed to delete habit:', err)
@@ -721,13 +703,72 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         )
     }
 
-    // ── Reminders (local-only, no DB table) ──
-    const addReminder = (reminder: Omit<Reminder, 'id'>) => {
-        setReminders((prev) => [...prev, { ...reminder, id: genId() }])
+    // ── Reminders (persisted to Supabase `reminders` table) ──
+    const addReminder = async (reminder: Omit<Reminder, 'id'>) => {
+        const tempId = genId()
+        const optimistic: Reminder = { ...reminder, id: tempId }
+        setReminders((prev) => [...prev, optimistic])
+
+        if (useSupabase && user) {
+            try {
+                const repeatCap = reminder.repeat
+                    ? reminder.repeat.charAt(0).toUpperCase() + reminder.repeat.slice(1)
+                    : 'Never'
+                const { reminder: data } = await apiFetch<{ reminder: any }>('/api/reminders', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        title: reminder.title.trim(),
+                        day: reminder.date,
+                        reminder_date: reminder.date,
+                        start_time: reminder.start_time || '08:00 AM',
+                        end_time: reminder.end_time || '09:00 AM',
+                        all_day: Boolean(reminder.all_day),
+                        repeat: repeatCap,
+                        repeat_mode: repeatCap,
+                    }),
+                })
+
+                if (data) {
+                    setReminders((prev) =>
+                        prev.map((r) => (r.id === tempId ? { ...optimistic, id: String(data.id) } : r))
+                    )
+                    void mutateReminders()
+                    emitDataChanged('reminder')
+                }
+            } catch (err) {
+                console.error('Failed to add reminder:', err)
+            }
+        }
     }
 
-    const updateReminder = (id: string, updates: Partial<Reminder>) => {
+    const updateReminder = async (id: string, updates: Partial<Reminder>) => {
         setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, ...updates } : r)))
+        if (useSupabase && user) {
+            try {
+                const dbUpdates: Record<string, any> = { id }
+                if (updates.title !== undefined) dbUpdates.title = updates.title.trim()
+                if (updates.date !== undefined) {
+                    dbUpdates.day = updates.date
+                    dbUpdates.reminder_date = updates.date
+                }
+                if (updates.start_time !== undefined) dbUpdates.start_time = updates.start_time
+                if (updates.end_time !== undefined) dbUpdates.end_time = updates.end_time
+                if (updates.all_day !== undefined) dbUpdates.all_day = updates.all_day
+                if (updates.repeat !== undefined) {
+                    const rep = updates.repeat.charAt(0).toUpperCase() + updates.repeat.slice(1)
+                    dbUpdates.repeat = rep
+                    dbUpdates.repeat_mode = rep
+                }
+                await apiFetch('/api/reminders', {
+                    method: 'PATCH',
+                    body: JSON.stringify(dbUpdates),
+                })
+                void mutateReminders()
+                emitDataChanged('reminder')
+            } catch (err) {
+                console.error('Failed to update reminder:', err)
+            }
+        }
     }
 
     const deleteReminder = (id: string) => {
@@ -737,8 +778,17 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         // Remove immediately
         setReminders((prev) => prev.filter((r) => r.id !== id))
 
-        const executeDelete = () => {
+        const executeDelete = async () => {
             pendingDeleteReminders.current.delete(id)
+            if (useSupabase && user) {
+                try {
+                    await apiFetch(`/api/reminders?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+                    void mutateReminders()
+                    emitDataChanged('reminder')
+                } catch (err) {
+                    console.error('Failed to delete reminder:', err)
+                }
+            }
         }
 
         const timeoutId = setTimeout(() => {

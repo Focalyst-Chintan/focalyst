@@ -77,66 +77,36 @@ import {
   getHabitsByUser,
   getHabitLogsByUser,
   getPomodoroSessionsByUser,
+  getBlockingEvents,
 } from '@/lib/server/azure-db';
 
 export type HabitRow = { id: string; name: string; icon: string | null; frequency: string; created_at: string };
 
-export async function loadActiveHabits(sb: SupabaseClient, userId: string): Promise<HabitRow[]> {
-  try {
-    const habits = await getHabitsByUser(userId, true);
-    return habits.map((h) => ({
-      id: h.id,
-      name: h.name,
-      icon: h.icon,
-      frequency: h.frequency,
-      created_at: h.created_at,
-    }));
-  } catch {
-    return must(
-      await sb
-        .from('habits')
-        .select('id, name, icon, frequency, created_at')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .order('position', { ascending: true })
-        .order('created_at', { ascending: true })
-        .limit(100)
-    ) as HabitRow[];
-  }
+export async function loadActiveHabits(_sb: SupabaseClient, userId: string): Promise<HabitRow[]> {
+  const habits = await getHabitsByUser(userId, true);
+  return habits.map((h) => ({
+    id: h.id,
+    name: h.name,
+    icon: h.icon,
+    frequency: h.frequency,
+    created_at: h.created_at,
+  }));
 }
 
 /** habit_id → set of YYYY-MM-DD dates logged on or after `since`. */
 export async function loadHabitLogs(
-  sb: SupabaseClient,
+  _sb: SupabaseClient,
   userId: string,
   since: string,
   habitIds?: string[]
 ): Promise<Map<string, Set<string>>> {
-  try {
-    const rows = await getHabitLogsByUser(userId, since, habitIds);
-    const map = new Map<string, Set<string>>();
-    for (const r of rows) {
-      if (!map.has(r.habit_id)) map.set(r.habit_id, new Set());
-      map.get(r.habit_id)!.add(String(r.completed_date).slice(0, 10));
-    }
-    return map;
-  } catch {
-    const rows = await fetchPaged<{ habit_id: string; completed_date: string }>((from, to) => {
-      let q = sb
-        .from('habit_logs')
-        .select('habit_id, completed_date')
-        .eq('user_id', userId)
-        .gte('completed_date', since);
-      if (habitIds) q = q.in('habit_id', habitIds);
-      return q.order('completed_date', { ascending: false }).order('id', { ascending: true }).range(from, to);
-    });
-    const map = new Map<string, Set<string>>();
-    for (const r of rows) {
-      if (!map.has(r.habit_id)) map.set(r.habit_id, new Set());
-      map.get(r.habit_id)!.add(String(r.completed_date).slice(0, 10));
-    }
-    return map;
+  const rows = await getHabitLogsByUser(userId, since, habitIds);
+  const map = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!map.has(r.habit_id)) map.set(r.habit_id, new Set());
+    map.get(r.habit_id)!.add(String(r.completed_date).slice(0, 10));
   }
+  return map;
 }
 
 import { calculateHabitStreak, type HabitSchedule } from '@/lib/habits/streak';
@@ -177,33 +147,18 @@ export function countIn(days: Set<string> | undefined, from: string, to: string)
 export type SessionRow = { focus_minutes: number; started_at: string; task_id: string | null };
 
 export async function loadSessions(
-  sb: SupabaseClient,
+  _sb: SupabaseClient,
   userId: string,
   range: { gte: string; lt: string }
 ): Promise<SessionRow[]> {
-  try {
-    const rows = await getPomodoroSessionsByUser(userId, { gte: range.gte, lt: range.lt });
-    return rows
-      .filter((r) => r.focus_minutes > 0)
-      .map((r) => ({
-        focus_minutes: r.focus_minutes,
-        started_at: r.started_at,
-        task_id: r.task_id,
-      }));
-  } catch {
-    return fetchPaged<SessionRow>((from, to) =>
-      sb
-        .from('pomodoro_sessions')
-        .select('focus_minutes, started_at, task_id')
-        .eq('user_id', userId)
-        .gt('focus_minutes', 0)
-        .gte('started_at', range.gte)
-        .lt('started_at', range.lt)
-        .order('started_at', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
-  }
+  const rows = await getPomodoroSessionsByUser(userId, { gte: range.gte, lt: range.lt });
+  return rows
+    .filter((r) => r.focus_minutes > 0 && (r.started_at || r.completed_at))
+    .map((r) => ({
+      focus_minutes: r.focus_minutes,
+      started_at: (r.started_at || r.completed_at)!,
+      task_id: r.task_id,
+    }));
 }
 
 const UNLOCK_REASON_LABELS: Record<string, string> = {
@@ -227,23 +182,16 @@ export type BlockingStats = {
  * can leave the field out instead of failing the whole tool.
  */
 export async function loadBlockingStats(
-  sb: SupabaseClient,
+  _sb: SupabaseClient,
   userId: string,
   range: { gte: string; lt: string }
 ): Promise<BlockingStats | null> {
   let rows: { type: string; app_label: string | null; reason: string | null }[];
   try {
-    rows = await fetchPaged((from, to) =>
-      sb
-        .from('blocking_events')
-        .select('type, app_label, reason')
-        .eq('user_id', userId)
-        .gte('at', range.gte)
-        .lt('at', range.lt)
-        .order('at', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
+    const all = await getBlockingEvents(userId, 500);
+    rows = all
+      .filter((r) => r.at >= range.gte && r.at < range.lt)
+      .map((r) => ({ type: r.type, app_label: r.app_label, reason: r.reason }));
   } catch {
     return null;
   }

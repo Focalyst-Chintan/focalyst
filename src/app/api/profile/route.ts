@@ -47,6 +47,28 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     const profile = await updateUserProfile(auth.user.id, body);
+
+    // Mirror timezone & notification/push settings to Supabase public.users so MCP (mcp_user_tz)
+    // and Supabase Edge Function push crons stay in sync.
+    const sbMirror: Record<string, unknown> = {};
+    for (const k of [
+      'timezone',
+      'full_name',
+      'expo_push_token',
+      'task_reminders_enabled',
+      'habit_reminders_enabled',
+      'pomodoro_alerts_enabled',
+    ]) {
+      if (body[k] !== undefined) sbMirror[k] = body[k];
+    }
+    if (Object.keys(sbMirror).length > 0) {
+      try {
+        await auth.supabase.from('users').update(sbMirror).eq('id', auth.user.id);
+      } catch (mirrorErr: any) {
+        console.warn('[profile:patch] Supabase mirror warning:', mirrorErr?.message || mirrorErr);
+      }
+    }
+
     return NextResponse.json({ profile }, { headers: cors });
   } catch (err: any) {
     console.error('[profile:patch]', err?.message || err);

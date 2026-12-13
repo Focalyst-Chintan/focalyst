@@ -1,9 +1,9 @@
 import 'server-only';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { McpUserError, must, PHONE_NOTE } from '../run';
+import { McpNotFound, McpUserError, PHONE_NOTE } from '../run';
 import { hhmm, localDateTime } from '../time';
-import { getTasksByUser } from '@/lib/server/azure-db';
+import { getTasksByUser, updateTaskCompletion, upsertTask } from '@/lib/server/azure-db';
 import { clip } from '../text';
 import { READ, dateSchema, defineTool, writeHints } from './shared';
 
@@ -37,40 +37,17 @@ export function registerTaskTools(server: McpServer, { writes }: { writes: boole
       }),
       annotations: READ,
     },
-    async (args, { sb, userId, tz }) => {
+    async (args, { userId, tz }) => {
       if (args.due_from && args.due_to && args.due_from > args.due_to) {
         throw new McpUserError('The start date must be on or before the end date.');
       }
-      let rows: TaskRow[] = [];
-      try {
-        const azRows = await getTasksByUser(userId, {
-          isCompleted: args.status === 'completed' ? true : args.status === 'open' ? false : undefined,
-          dueFrom: args.due_from,
-          dueTo: args.due_to,
-          priority: args.priority,
-          limit: args.limit,
-        });
-        rows = azRows as TaskRow[];
-      } catch {
-        let q = sb
-          .from('tasks')
-          .select('id, title, description, due_date, due_time, priority, is_completed, completed_at')
-          .eq('user_id', userId);
-        if (args.status === 'open') q = q.eq('is_completed', false);
-        if (args.status === 'completed') q = q.eq('is_completed', true);
-        if (args.due_from) q = q.gte('due_date', args.due_from);
-        if (args.due_to) q = q.lte('due_date', args.due_to);
-        if (args.priority) q = q.eq('priority', args.priority);
-
-        if (args.status === 'completed') {
-          q = q.order('completed_at', { ascending: false, nullsFirst: false });
-        } else {
-          if (args.status === 'all') q = q.order('is_completed', { ascending: true });
-          q = q.order('due_date', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false });
-        }
-
-        rows = (must(await q.limit(args.limit)) ?? []) as TaskRow[];
-      }
+      const rows = (await getTasksByUser(userId, {
+        isCompleted: args.status === 'completed' ? true : args.status === 'open' ? false : undefined,
+        dueFrom: args.due_from,
+        dueTo: args.due_to,
+        priority: args.priority,
+        limit: args.limit,
+      })) as TaskRow[];
       if (args.status !== 'completed') {
         // Same due date: high, then medium, then low (sort is stable)
         rows.sort((a, b) => {
@@ -122,18 +99,25 @@ export function registerTaskTools(server: McpServer, { writes }: { writes: boole
       }),
       annotations: writeHints(false),
     },
-    async (args, { sb, callId }) => {
-      const created = must(
-        await sb.rpc('mcp_create_task', {
-          p_call_id: callId,
-          p_title: args.title,
-          p_description: args.description ?? null,
-          p_due_date: args.due_date ?? null,
-          p_due_time: args.due_time ? `${args.due_time}:00` : null,
-          p_priority: args.priority,
-        })
-      );
-      return { created, note: PHONE_NOTE };
+    async (args, { userId }) => {
+      const row = await upsertTask(userId, {
+        title: args.title,
+        description: args.description ?? null,
+        due_date: args.due_date ?? null,
+        due_time: args.due_time ? `${args.due_time}:00` : null,
+        priority: args.priority,
+        is_completed: false,
+      });
+      return {
+        created: {
+          id: row.id,
+          title: row.title,
+          due_date: row.due_date,
+          due_time: hhmm(row.due_time),
+          priority: row.priority,
+        },
+        note: PHONE_NOTE,
+      };
     }
   );
 
@@ -147,9 +131,18 @@ export function registerTaskTools(server: McpServer, { writes }: { writes: boole
       inputSchema: z.object({ task_id: z.uuid() }),
       annotations: writeHints(true),
     },
-    async (args, { sb, callId }) => {
-      const completed = must(await sb.rpc('mcp_complete_task', { p_call_id: callId, p_task_id: args.task_id }));
-      return { completed, note: PHONE_NOTE };
+    async (args, { userId, tz }) => {
+      const row = await updateTaskCompletion(userId, args.task_id, true);
+      if (!row) throw new McpNotFound();
+      return {
+        completed: {
+          id: row.id,
+          title: row.title,
+          is_completed: row.is_completed,
+          completed_at_local: localDateTime(row.completed_at, tz),
+        },
+        note: PHONE_NOTE,
+      };
     }
   );
 }

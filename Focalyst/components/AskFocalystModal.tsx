@@ -1,20 +1,21 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   Modal,
   TouchableOpacity,
+  Pressable,
   TextInput,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
   Alert,
-  Pressable,
   DeviceEventEmitter,
   BackHandler,
   Keyboard,
+  Animated,
+  Easing,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -24,40 +25,25 @@ import { supabase } from '../src/utils/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ChatMicButton from './ChatMicButton';
 import ChatBottomGlow from './ChatBottomGlow';
-import { fetchAuthorizedUserContext } from '../src/services/focalystContextService';
-import { sendChatMessageToGroq as sendChatMessageToOpenRouter } from '../src/services/openRouterService';
+import {
+  streamChatMessageFromBackend,
+  prewarmPresetCache,
+} from '../src/services/openRouterService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser } from '../src/utils/UserContext';
 import { isProPlan } from '../src/utils/plan';
-
-// ─── Official Markdown Display Style Definitions ──────────────────────────────
-const markdownStyles = {
-  body: {
-    color: '#0f172a',
-    fontSize: 14.5,
-    lineHeight: 22,
-  },
-  strong: {
-    fontWeight: '700' as const,
-    color: '#0f172a',
-  },
-  bullet_list: {
-    marginVertical: 4,
-  },
-  ordered_list: {
-    marginVertical: 4,
-  },
-};
+import { queryCache } from '../src/utils/queryCache';
+import { useNotifications } from '../src/hooks/useNotifications';
 
 // ─── Theme Colors ────────────────────────────────────────────────────────────
-const BRAND = '#1951fc';       // Electric Cobalt
-const ACCENT = '#3781fc';      // Bright Azure
+const BRAND = '#1951fc'; // Electric Cobalt
+const ACCENT = '#3781fc'; // Bright Azure
 const BG = '#ffffff';
-const CARD_BG = '#f8fafc';     // Soft gray
-const BORDER = '#f1f5f9';
+const CARD_BG = '#f8fafc';
 const TEXT_PRIMARY = '#0f172a';
 const TEXT_SECONDARY = '#64748b';
-const TEXT_MUTED = '#94a3b8';
+const MIN_INPUT_HEIGHT = 44;
+const MAX_INPUT_HEIGHT = 160;
 
 interface AskFocalystModalProps {
   isVisible: boolean;
@@ -70,12 +56,182 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   isPaywall?: boolean;
+  liveStatus?: string | null;
+  completedSteps?: string[];
+  stepsExpanded?: boolean;
+  isStreaming?: boolean;
 }
 
-export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDarkModeProp }: AskFocalystModalProps) {
+function getFallbackCycleSteps(promptText: string): string[] {
+  const lower = promptText.toLowerCase();
+  if (lower.includes('habit') || lower.includes('streak') || lower.includes('gym') || lower.includes('workout')) {
+    return [
+      'Listing Focalyst habits',
+      'Working out streaks from habit logs',
+      'Analyzing 30-day weekday patterns',
+      'Synthesizing your habit breakdown',
+    ];
+  }
+  if (lower.includes('remind') || lower.includes('calendar') || lower.includes('schedule')) {
+    return [
+      'Checking your Calendar',
+      'Setting calendar reminder',
+      'Saving to your Plan',
+    ];
+  }
+  if (lower.includes('add') || lower.includes('task') || lower.includes('todo') || lower.includes('to-do')) {
+    return [
+      'Checking your Plan',
+      'Adding tasks to your Plan',
+      'Syncing with your workspace',
+    ];
+  }
+  return [
+    'Checking your Focalyst workspace',
+    "Inspecting today's tasks & habits",
+    'Working out streaks from habit logs',
+    'Synthesizing your answer',
+  ];
+}
+
+// ─── Claude-Style Live Step Indicator Component ──────────────────────────────
+function ClaudeLiveStepView({
+  statusText,
+  completedSteps,
+  isDarkMode,
+}: {
+  statusText: string;
+  completedSteps: string[];
+  isDarkMode: boolean;
+}) {
+  const pulseAnim = useRef(new Animated.Value(0.35)).current;
+  const textFadeAnim = useRef(new Animated.Value(1)).current;
+  const textSlideAnim = useRef(new Animated.Value(0)).current;
+  const [displayedText, setDisplayedText] = useState(statusText);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.35,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulseAnim]);
+
+  useEffect(() => {
+    if (statusText === displayedText) return;
+    Animated.parallel([
+      Animated.timing(textFadeAnim, {
+        toValue: 0,
+        duration: 120,
+        useNativeDriver: true,
+      }),
+      Animated.timing(textSlideAnim, {
+        toValue: -4,
+        duration: 120,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setDisplayedText(statusText);
+      textSlideAnim.setValue(4);
+      Animated.parallel([
+        Animated.timing(textFadeAnim, {
+          toValue: 1,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.timing(textSlideAnim, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    });
+  }, [statusText, displayedText, textFadeAnim, textSlideAnim]);
+
+  return (
+    <View style={styles.liveStepWrapper}>
+      {completedSteps.map((step, idx) => (
+        <View key={`${step}-${idx}`} style={styles.completedStepInlineRow}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.completedStepInlineText,
+              { color: isDarkMode ? '#64748B' : '#94A3B8' },
+            ]}
+          >
+            {step}
+          </Text>
+        </View>
+      ))}
+      <View style={styles.liveStepActiveRow}>
+        <Animated.View
+          style={[
+            styles.breathingDot,
+            {
+              backgroundColor: isDarkMode ? '#60A5FA' : BRAND,
+              opacity: pulseAnim,
+              transform: [
+                {
+                  scale: pulseAnim.interpolate({
+                    inputRange: [0.35, 1],
+                    outputRange: [0.85, 1.18],
+                  }),
+                },
+              ],
+            },
+          ]}
+        />
+        <Animated.View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            opacity: textFadeAnim,
+            transform: [{ translateY: textSlideAnim }],
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.liveStepActiveText,
+              { color: isDarkMode ? '#94A3B8' : '#64748B' },
+            ]}
+          >
+            {displayedText}
+          </Text>
+          <Ionicons
+            name="chevron-forward"
+            size={12}
+            color={isDarkMode ? '#64748B' : '#94A3B8'}
+            style={{ marginLeft: 3, marginTop: 1 }}
+          />
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+export default function AskFocalystModal({
+  isVisible,
+  onClose,
+  isDarkMode: isDarkModeProp,
+}: AskFocalystModalProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, profile } = useUser();
+  const { user, profile, syncPlanFromRow } = useUser();
+  const { scheduleHabitNotifications, scheduleTaskStartAndEndReminders } = useNotifications();
   const activeUserId = user?.id || '';
   const rawName =
     profile?.full_name ||
@@ -84,8 +240,12 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     '';
   const firstName = rawName.trim().split(/\s+/)[0] || 'there';
   const scrollViewRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
+  const [inputHeight, setInputHeight] = useState(MIN_INPUT_HEIGHT);
   const [loading, setLoading] = useState(false);
   const [messageCount, setMessageCount] = useState(0);
   const [plan, setPlan] = useState<'free' | 'pro'>('free');
@@ -98,6 +258,7 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
       lastActiveUserRef.current = activeUserId;
       setMessages([]);
       setInputText('');
+      setInputHeight(MIN_INPUT_HEIGHT);
       setMessageCount(0);
       setPlan('free');
       if (activeUserId) {
@@ -106,14 +267,22 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     }
   }, [activeUserId]);
 
-  // Task 4: Android BackHandler — dismiss keyboard then close modal
+  // Abort ongoing stream when modal closes
+  useEffect(() => {
+    if (!isVisible && abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, [isVisible]);
+
+  // Android BackHandler — dismiss keyboard then close modal
   useEffect(() => {
     if (!isVisible) return;
 
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       Keyboard.dismiss();
       onClose();
-      return true; // Consume the event, prevent default back action
+      return true;
     });
 
     return () => handler.remove();
@@ -128,17 +297,17 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     setInputText((prev) => (prev ? `${prev} ${text}` : text));
   };
 
-  // Sync isDarkMode state with prop
   useEffect(() => {
     if (isDarkModeProp !== undefined) {
       setIsDarkMode(isDarkModeProp);
     }
   }, [isDarkModeProp]);
 
-  // Load message usage details, subscription status and check fallback theme
+  // Load message usage details, subscription status, and pre-warm preset snapshot cache when opened
   useEffect(() => {
     if (isVisible) {
       fetchUserUsageAndPlan();
+      void prewarmPresetCache();
       if (isDarkModeProp === undefined) {
         const checkTheme = async () => {
           try {
@@ -157,29 +326,31 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
 
   async function fetchUserUsageAndPlan() {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        // Fetch users profile
+      const {
+        data: { user: authUser },
+      } = await supabase.auth.getUser();
+      if (authUser) {
         const { data: userData, error } = await supabase
           .from('users')
           .select('plan, plan_expires_at, ai_message_count, last_message_date')
-          .eq('id', user.id)
+          .eq('id', authUser.id)
           .single();
 
         if (!error && userData) {
-          setPlan(isProPlan(userData.plan, userData.plan_expires_at) ? 'pro' : 'free');
-          
+          const fetchedIsPro = isProPlan(userData.plan, userData.plan_expires_at);
+          setPlan(fetchedIsPro ? 'pro' : 'free');
+          if (!profile || profile.isPro !== fetchedIsPro) {
+            syncPlanFromRow(userData.plan, userData.plan_expires_at ?? null);
+          }
+
           const todayStr = new Date().toISOString().split('T')[0];
-          const lastMsgDateStr = userData.last_message_date 
+          const lastMsgDateStr = userData.last_message_date
             ? new Date(userData.last_message_date).toISOString().split('T')[0]
             : null;
 
           if (!lastMsgDateStr || lastMsgDateStr < todayStr) {
             setMessageCount(0);
-            await supabase
-              .from('users')
-              .update({ ai_message_count: 0 })
-              .eq('id', user.id);
+            await supabase.from('users').update({ ai_message_count: 0 }).eq('id', authUser.id);
           } else {
             setMessageCount(userData.ai_message_count || 0);
           }
@@ -190,11 +361,10 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     }
   }
 
-  // Auto-scroll to bottom of the chat stream
-  const scrollToBottom = () => {
+  const scrollToBottom = (animated = true) => {
     setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 100);
+      scrollViewRef.current?.scrollToEnd({ animated });
+    }, 60);
   };
 
   const handleCopyText = async (text: string) => {
@@ -204,6 +374,114 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     } catch {
       Alert.alert('Error', 'Failed to copy text.');
     }
+  };
+
+  const toggleStepsExpanded = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, stepsExpanded: !m.stepsExpanded } : m))
+    );
+  };
+
+  const syncLocalNotificationsForMutated = async (uid: string, mutated: string[]) => {
+    if (!uid || mutated.length === 0) return;
+    try {
+      if (mutated.includes('habits')) {
+        const { data: recentHabits } = await supabase
+          .from('habits')
+          .select('id, name, icon, reminder_time, duration_minutes, frequency, custom_days')
+          .eq('user_id', uid)
+          .eq('is_active', true)
+          .not('reminder_time', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(3);
+        for (const h of recentHabits || []) {
+          if (!h.reminder_time) continue;
+          const parts = String(h.reminder_time).split(':').map(Number);
+          const hour = Number.isNaN(parts[0]) ? 8 : parts[0];
+          const minute = Number.isNaN(parts[1]) ? 0 : parts[1];
+          const repeatDays =
+            h.frequency === 'custom' && Array.isArray(h.custom_days) && h.custom_days.length > 0
+              ? h.custom_days
+              : [1, 2, 3, 4, 5, 6, 0];
+          await scheduleHabitNotifications({
+            habitId: h.id,
+            habitName: h.name,
+            icon: h.icon || '🎯',
+            hour,
+            minute,
+            durationMinutes: Number(h.duration_minutes) || 30,
+            repeatDays,
+          });
+        }
+      }
+
+      if (mutated.includes('tasks')) {
+        const { data: recentTasks } = await supabase
+          .from('tasks')
+          .select('id, title, due_date, start_time, end_time, reminder_time')
+          .eq('user_id', uid)
+          .eq('is_completed', false)
+          .not('reminder_time', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(3);
+        for (const t of recentTasks || []) {
+          if (!t.reminder_time) continue;
+          const startD = new Date(t.reminder_time);
+          if (Number.isNaN(startD.getTime())) continue;
+          const endD = new Date(startD.getTime() + 60 * 60 * 1000);
+          if (t.end_time) {
+            const [eh, em] = String(t.end_time).split(':').map(Number);
+            if (!Number.isNaN(eh)) {
+              endD.setHours(eh, Number.isNaN(em) ? 0 : em, 0, 0);
+            }
+          }
+          await scheduleTaskStartAndEndReminders(t.title, startD, endD);
+        }
+      }
+    } catch (e) {
+      console.warn('[AskFocalyst] Local notification resync warning:', e);
+    }
+  };
+
+  const invalidateAndNotifyTabs = (uid: string, mutated: string[]) => {
+    if (!uid) return;
+    const allOrSet = new Set(mutated);
+    const shouldRefreshAll = allOrSet.size === 0;
+
+    if (shouldRefreshAll || allOrSet.has('tasks')) {
+      queryCache.invalidatePrefix(`user:${uid}:tasks`);
+    }
+    if (shouldRefreshAll || allOrSet.has('reminders')) {
+      queryCache.invalidatePrefix(`user:${uid}:reminders`);
+    }
+    if (shouldRefreshAll || allOrSet.has('habits')) {
+      queryCache.invalidate(`user:${uid}:habits_v2`);
+      queryCache.invalidatePrefix(`user:${uid}:habits`);
+      queryCache.invalidatePrefix(`user:${uid}:habit_logs`);
+    }
+    if (shouldRefreshAll || allOrSet.has('countdowns')) {
+      queryCache.invalidatePrefix(`user:${uid}:countdowns`);
+    }
+
+    if (mutated.length > 0) {
+      void syncLocalNotificationsForMutated(uid, mutated);
+      DeviceEventEmitter.emit('refreshPlanData');
+      DeviceEventEmitter.emit('refreshHabits');
+      DeviceEventEmitter.emit('refreshReminders');
+      DeviceEventEmitter.emit('refreshCountdowns');
+    }
+  };
+
+  // PHASE 4.1: Preset #2 ("Add a task for tomorrow") -> Instant Smart Input Pre-Fill
+  const handlePresetPress = (chip: string) => {
+    if (chip === 'Add a task for tomorrow') {
+      setInputText('Add a task for tomorrow: ');
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 40);
+      return;
+    }
+    void handleSendMessage(chip);
   };
 
   const handleSendMessage = async (textToSend: string) => {
@@ -225,6 +503,11 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
 
     const userMsgText = textToSend.trim();
     setInputText('');
+    setInputHeight(MIN_INPUT_HEIGHT);
+
+    const priorHistory = messages
+      .filter((m) => !m.isPaywall && m.content.trim().length > 0)
+      .map((m) => ({ role: m.role, content: m.content }));
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -232,70 +515,153 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
       content: userMsgText,
     };
 
-    setMessages((prev) => [...prev, userMessage]);
+    const assistantId = (Date.now() + 1).toString();
+    const fallbackSteps = getFallbackCycleSteps(userMsgText);
+    const assistantPlaceholder: Message = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      liveStatus: fallbackSteps[0],
+      completedSteps: [],
+      stepsExpanded: false,
+      isStreaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
     setLoading(true);
-    scrollToBottom();
+    scrollToBottom(true);
+
+    let hasReceivedFirstDelta = false;
+    let fallbackStepIndex = 0;
+    let streamedCharCount = 0;
+
+    // Progressive fallback step cycling if a backend step takes >1.5s before first token
+    const fallbackInterval = setInterval(() => {
+      if (hasReceivedFirstDelta) return;
+      fallbackStepIndex = Math.min(fallbackStepIndex + 1, fallbackSteps.length - 1);
+      const nextStepText = fallbackSteps[fallbackStepIndex];
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId && !m.content
+            ? { ...m, liveStatus: nextStepText }
+            : m
+        )
+      );
+    }, 1500);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (!session) {
         throw new Error('Please log in to chat with Focalyst AI.');
       }
 
-      // Fetch real-time authorized user context with a hard 3s cap so slow client DB queries
-      // never stall chat (the /api/ai/chat backend also builds full authorized context server-side)
-      let context: any = null;
-      try {
-        context = await Promise.race([
-          fetchAuthorizedUserContext(session.user.id),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-        ]);
-      } catch (ctxErr) {
-        console.warn('[AskFocalyst] Client context prefetch skipped:', ctxErr);
-      }
-
-      // Route and send to Focalyst AI backend (/api/ai/chat) with 25s AbortController timeout
-      const groqResponse = await sendChatMessageToOpenRouter(
+      const result = await streamChatMessageFromBackend(
         userMsgText,
-        messages.map((m) => ({ role: m.role, content: m.content })),
-        session.user.id,
-        context
+        priorHistory,
+        {
+          onStatus: (statusText) => {
+            if (hasReceivedFirstDelta) return;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, liveStatus: statusText } : m))
+            );
+          },
+          onStepDone: (label) => {
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const existing = m.completedSteps || [];
+                if (existing.includes(label)) return m;
+                return {
+                  ...m,
+                  completedSteps: [...existing, label],
+                };
+              })
+            );
+          },
+          onDelta: (chunk) => {
+            const isFirstToken = !hasReceivedFirstDelta;
+            hasReceivedFirstDelta = true;
+            streamedCharCount += chunk.length;
+
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const steps =
+                  m.completedSteps && m.completedSteps.length > 0
+                    ? m.completedSteps
+                    : m.liveStatus
+                      ? [m.liveStatus]
+                      : [];
+                return {
+                  ...m,
+                  content: m.content + chunk,
+                  liveStatus: null,
+                  completedSteps: steps,
+                };
+              })
+            );
+
+            // Keep top of assistant message visible: only auto-scroll while reply is short (< 240 chars)
+            if (isFirstToken || streamedCharCount < 240) {
+              scrollToBottom(true);
+            }
+          },
+          onDone: ({ mutated, fullText }) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: m.content || fullText,
+                      liveStatus: null,
+                      isStreaming: false,
+                    }
+                  : m
+              )
+            );
+            invalidateAndNotifyTabs(session.user.id, mutated);
+          },
+          onError: (errMsg) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: m.content || errMsg,
+                      liveStatus: null,
+                      isStreaming: false,
+                    }
+                  : m
+              )
+            );
+          },
+        },
+        controller.signal
       );
 
-      // Successful response
-      const aiMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant',
-        content: groqResponse.content,
-      };
-      setMessages((prev) => [...prev, aiMessage]);
+      // Ensure caches & tabs sync if any mutation occurred
+      invalidateAndNotifyTabs(
+        session.user.id,
+        result.mutated.length > 0 ? result.mutated : ['tasks', 'reminders', 'habits', 'countdowns']
+      );
+      if (result.mutated.length === 0) {
+        // Still emit plan/habit refresh events in case a write happened
+        DeviceEventEmitter.emit('refreshPlanData');
+        DeviceEventEmitter.emit('refreshHabits');
+        DeviceEventEmitter.emit('refreshReminders');
+        DeviceEventEmitter.emit('refreshCountdowns');
+      }
 
-      // Refresh listeners across tabs if tools mutated tasks, habits, or countdowns
-      DeviceEventEmitter.emit('refreshPlanData');
-      DeviceEventEmitter.emit('refreshHabits');
-      DeviceEventEmitter.emit('refreshCountdowns');
-
-      // Update user message counters & chat logs asynchronously (non-blocking)
-      const nextCount = messageCount + 1;
-      setMessageCount(nextCount);
-      void (async () => {
-        try {
-          await supabase
-            .from('users')
-            .update({
-              ai_message_count: nextCount,
-              last_message_date: new Date().toISOString(),
-            })
-            .eq('id', session.user.id);
-        } catch {}
-        try {
-          await supabase.from('ai_chat_logs').insert([
-            { user_id: session.user.id, role: 'user', content: userMsgText, tab_context: 'chat' },
-            { user_id: session.user.id, role: 'assistant', content: groqResponse.content, tab_context: 'chat' },
-          ]);
-        } catch {}
-      })();
+      setMessageCount((c) => c + 1);
     } catch (error: any) {
+      if (error?.name === 'AbortError' && !isVisible) {
+        return;
+      }
       console.error('Chat error:', error?.status || '', error?.message || error);
       const errMsg: string = typeof error?.message === 'string' ? error.message : '';
       const lowerErr = errMsg.toLowerCase();
@@ -319,20 +685,27 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
       const friendlyText = isRateOrAuth
         ? errMsg
         : isTimeout
-        ? 'Request timed out or failed to reach Focalyst AI. Please try again.'
-        : isOverloaded
-        ? 'Focalyst AI is currently experiencing high demand. Please try again in a moment.'
-        : 'Unable to reach Focalyst AI right now. Please check your connection and try again.';
+          ? 'Request timed out or failed to reach Focalyst AI. Please try again.'
+          : isOverloaded
+            ? 'Focalyst AI is currently experiencing high demand. Please try again in a moment.'
+            : 'Unable to reach Focalyst AI right now. Please check your connection and try again.';
 
-      const friendlyMsg: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant',
-        content: friendlyText,
-      };
-      setMessages((prev) => [...prev, friendlyMsg]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: friendlyText,
+                liveStatus: null,
+                isStreaming: false,
+              }
+            : m
+        )
+      );
     } finally {
+      clearInterval(fallbackInterval);
       setLoading(false);
-      scrollToBottom();
+      abortControllerRef.current = null;
     }
   };
 
@@ -348,7 +721,6 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     router.push('/plan');
   };
 
-
   // Dynamic theme colors
   const theme = {
     bg: isDarkMode ? '#0B1021' : '#ffffff',
@@ -361,24 +733,103 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
     inputBorder: isDarkMode ? '#222A41' : '#f1f5f9',
     backdropBg: isDarkMode ? 'rgba(5, 8, 20, 0.7)' : 'rgba(15, 23, 42, 0.45)',
     closeBtnBg: isDarkMode ? '#151B2E' : '#f8fafc',
+    stepPillBg: isDarkMode ? 'rgba(30, 41, 69, 0.75)' : '#F1F5F9',
+    stepPillBorder: isDarkMode ? 'rgba(96, 165, 250, 0.22)' : '#E2E8F0',
   };
 
-  // Dynamic styles for Markdown rendering
   const currentMarkdownStyles = {
     body: {
+      width: '100%' as const,
       color: theme.textPrimary,
       fontSize: 14.5,
       lineHeight: 22,
+    },
+    heading1: {
+      width: '100%' as const,
+      flexDirection: 'row' as const,
+      flexWrap: 'wrap' as const,
+      fontSize: 18,
+      fontWeight: '700' as const,
+      lineHeight: 25,
+      color: theme.textPrimary,
+      marginTop: 8,
+      marginBottom: 4,
+    },
+    heading2: {
+      width: '100%' as const,
+      flexDirection: 'row' as const,
+      flexWrap: 'wrap' as const,
+      fontSize: 16.5,
+      fontWeight: '700' as const,
+      lineHeight: 23,
+      color: theme.textPrimary,
+      marginTop: 8,
+      marginBottom: 4,
+    },
+    heading3: {
+      width: '100%' as const,
+      flexDirection: 'row' as const,
+      flexWrap: 'wrap' as const,
+      fontSize: 15,
+      fontWeight: '700' as const,
+      lineHeight: 22,
+      color: theme.textPrimary,
+      marginTop: 6,
+      marginBottom: 2,
+    },
+    paragraph: {
+      width: '100%' as const,
+      marginTop: 4,
+      marginBottom: 6,
+      flexWrap: 'wrap' as const,
+      flexDirection: 'row' as const,
+      alignItems: 'flex-start' as const,
+      justifyContent: 'flex-start' as const,
+    },
+    text: {
+      color: theme.textPrimary,
+      flexShrink: 1,
     },
     strong: {
       fontWeight: '700' as const,
       color: theme.textPrimary,
     },
     bullet_list: {
+      width: '100%' as const,
       marginVertical: 4,
     },
     ordered_list: {
+      width: '100%' as const,
       marginVertical: 4,
+    },
+    list_item: {
+      width: '100%' as const,
+      flexDirection: 'row' as const,
+      alignItems: 'flex-start' as const,
+      justifyContent: 'flex-start' as const,
+      marginBottom: 4,
+    },
+    bullet_list_icon: {
+      color: theme.textPrimary,
+      marginLeft: 2,
+      marginRight: 8,
+      lineHeight: 22,
+      fontWeight: '700' as const,
+    },
+    ordered_list_icon: {
+      color: theme.textPrimary,
+      marginLeft: 2,
+      marginRight: 8,
+      lineHeight: 22,
+      fontWeight: '700' as const,
+    },
+    bullet_list_content: {
+      flex: 1,
+      minWidth: 0,
+    },
+    ordered_list_content: {
+      flex: 1,
+      minWidth: 0,
     },
   };
 
@@ -414,9 +865,11 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
           {/* Chat Stream */}
           <ScrollView
             ref={scrollViewRef}
-            style={{ backgroundColor: 'transparent' }}
+            style={{ backgroundColor: 'transparent', flex: 1 }}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            removeClippedSubviews={false}
           >
             {messages.length === 0 ? (
               // Empty State: Greeting + Suggestion Chips
@@ -436,10 +889,10 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                       {
                         backgroundColor: theme.cardBg,
                         borderColor: theme.border,
-                        borderRadius: 24, // smooth rounded corners
-                      }
+                        borderRadius: 24,
+                      },
                     ]}
-                    onPress={() => handleSendMessage(chip)}
+                    onPress={() => handlePresetPress(chip)}
                   >
                     <Text style={[styles.suggestionText, { color: theme.textPrimary }]}>{chip}</Text>
                   </TouchableOpacity>
@@ -449,10 +902,9 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                 </Text>
               </View>
             ) : (
-              // Active Conversation Bubbles
               messages.map((m) => {
                 const isUser = m.role === 'user';
-                
+
                 if (m.isPaywall) {
                   return (
                     <View
@@ -462,13 +914,15 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                         isDarkMode && {
                           backgroundColor: '#1E1B18',
                           borderColor: '#3D2A1C',
-                        }
+                        },
                       ]}
                     >
                       <View style={[styles.paywallIconBg, isDarkMode && { backgroundColor: '#3D2A1C' }]}>
                         <Ionicons name="sparkles" size={26} color={ACCENT} />
                       </View>
-                      <Text style={[styles.paywallTitle, isDarkMode && { color: '#FFFFFF' }]}>You've reached your daily limit of 5 messages.</Text>
+                      <Text style={[styles.paywallTitle, isDarkMode && { color: '#FFFFFF' }]}>
+                        You&apos;ve reached your daily limit of 5 messages.
+                      </Text>
                       <Text style={[styles.paywallDesc, isDarkMode && { color: '#8E95A9' }]}>
                         Unlock limitless productivity coach interaction, detailed calendar analysis, note sync, and pro metrics.
                       </Text>
@@ -483,6 +937,11 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                   );
                 }
 
+                const hasCompletedSteps = Boolean(m.completedSteps && m.completedSteps.length > 0);
+                const latestStepLabel = hasCompletedSteps
+                  ? m.completedSteps![m.completedSteps!.length - 1]
+                  : '';
+
                 return (
                   <View
                     key={m.id}
@@ -491,48 +950,130 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                       isUser ? styles.userContainer : styles.aiContainer,
                     ]}
                   >
-                    <View style={{ maxWidth: '85%', alignItems: isUser ? 'flex-end' : 'flex-start' }}>
-                      <TouchableOpacity
-                        activeOpacity={0.92}
-                        onLongPress={() => handleCopyText(m.content)}
-                        style={[
-                          styles.chatBubble,
-                          isUser ? styles.userBubble : [styles.aiBubble, { backgroundColor: theme.cardBg, borderColor: theme.border }],
-                        ]}
-                      >
-                        {isUser ? (
+                    <View
+                      style={
+                        isUser
+                          ? { maxWidth: '82%', alignItems: 'flex-end' }
+                          : { width: '92%', alignSelf: 'flex-start', alignItems: 'flex-start' }
+                      }
+                    >
+                      {/* Borderless Claude-style Completed Steps row above Assistant reply once streaming begins */}
+                      {!isUser && m.content.length > 0 && hasCompletedSteps && (
+                        <View style={{ marginBottom: 6, alignSelf: 'flex-start' }}>
+                          <TouchableOpacity
+                            activeOpacity={0.65}
+                            onPress={() => toggleStepsExpanded(m.id)}
+                            style={styles.completedStepsInlineRow}
+                          >
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.completedStepsInlineLabel,
+                                { color: isDarkMode ? '#8E95A9' : '#64748B' },
+                              ]}
+                            >
+                              {latestStepLabel}
+                              {m.completedSteps!.length > 1
+                                ? ` (+${m.completedSteps!.length - 1})`
+                                : ''}
+                            </Text>
+                            <Ionicons
+                              name={m.stepsExpanded ? 'chevron-down' : 'chevron-forward'}
+                              size={12}
+                              color={isDarkMode ? '#8E95A9' : '#64748B'}
+                              style={{ marginLeft: 4 }}
+                            />
+                          </TouchableOpacity>
+
+                          {m.stepsExpanded && (
+                            <View style={styles.expandedStepsInlineList}>
+                              {m.completedSteps!.map((stepLabel, sIdx) => (
+                                <View key={`${stepLabel}-${sIdx}`} style={styles.expandedStepItem}>
+                                  <Ionicons
+                                    name="checkmark"
+                                    size={11}
+                                    color={isDarkMode ? '#64748B' : '#94A3B8'}
+                                    style={{ marginRight: 6 }}
+                                  />
+                                  <Text
+                                    style={[
+                                      styles.expandedStepItemText,
+                                      { color: isDarkMode ? '#8E95A9' : '#64748B' },
+                                    ]}
+                                  >
+                                    {stepLabel}
+                                  </Text>
+                                </View>
+                              ))}
+                            </View>
+                          )}
+                        </View>
+                      )}
+
+                      {/* Borderless Claude-style Live Step Indicator directly on canvas */}
+                      {!isUser && !m.content && m.liveStatus ? (
+                        <View style={styles.liveStepCanvasContainer}>
+                          <ClaudeLiveStepView
+                            statusText={m.liveStatus}
+                            completedSteps={m.completedSteps || []}
+                            isDarkMode={isDarkMode}
+                          />
+                        </View>
+                      ) : isUser ? (
+                        <TouchableOpacity
+                          activeOpacity={0.92}
+                          onLongPress={() => m.content && handleCopyText(m.content)}
+                          style={[styles.chatBubble, styles.userBubble]}
+                        >
                           <Text style={styles.userText}>{m.content}</Text>
-                        ) : (
-                          <Markdown style={currentMarkdownStyles}>{m.content}</Markdown>
-                        )}
-                      </TouchableOpacity>
-                      
+                        </TouchableOpacity>
+                      ) : (
+                        <View
+                          style={[
+                            styles.chatBubble,
+                            styles.aiBubble,
+                            { backgroundColor: theme.cardBg, borderColor: theme.border },
+                          ]}
+                        >
+                          <Pressable
+                            onLongPress={() => m.content && handleCopyText(m.content)}
+                            style={{ width: '100%' }}
+                          >
+                            <Markdown style={currentMarkdownStyles}>{m.content}</Markdown>
+                          </Pressable>
+                        </View>
+                      )}
+
                       {/* Subdued copy action trigger button under bubble */}
-                      <TouchableOpacity 
-                        style={[styles.copyActionRow, isUser ? { marginRight: 8 } : { marginLeft: 8 }]}
-                        onPress={() => handleCopyText(m.content)}
-                        activeOpacity={0.6}
-                      >
-                        <Ionicons name="copy-outline" size={13} color={theme.textSecondary} />
-                        <Text style={[styles.copyActionText, { color: theme.textSecondary }]}>Copy</Text>
-                      </TouchableOpacity>
+                      {m.content.length > 0 && !m.isStreaming && (
+                        <TouchableOpacity
+                          style={[
+                            styles.copyActionRow,
+                            isUser ? { marginRight: 8 } : { marginLeft: 8 },
+                          ]}
+                          onPress={() => handleCopyText(m.content)}
+                          activeOpacity={0.6}
+                        >
+                          <Ionicons name="copy-outline" size={13} color={theme.textSecondary} />
+                          <Text style={[styles.copyActionText, { color: theme.textSecondary }]}>
+                            Copy
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                 );
               })
             )}
-
-            {loading && (
-              <View style={[styles.chatBubbleContainer, styles.aiContainer]}>
-                <View style={[styles.chatBubble, styles.aiBubble, styles.loadingBubble, { backgroundColor: theme.cardBg, borderColor: theme.border }]}>
-                  <ActivityIndicator size="small" color={isDarkMode ? '#ffffff' : BRAND} />
-                </View>
-              </View>
-            )}
           </ScrollView>
 
           {/* Footer Input */}
-          <View style={[styles.footer, { backgroundColor: 'transparent', paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View
+            style={[
+              styles.footer,
+              { backgroundColor: 'transparent', paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
             {plan === 'free' && messageCount >= 5 && (
               <TouchableOpacity
                 style={styles.bannerContainer}
@@ -543,52 +1084,97 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                 <Text style={styles.bannerText}>Daily AI limit reached. ⚡️ Upgrade to Pro</Text>
               </TouchableOpacity>
             )}
-          <View style={[styles.inputRow, { backgroundColor: theme.inputBg, borderColor: theme.inputBorder, paddingLeft: 12 }]}>
-              {micState.isRecording || micState.isTranscribing ? (
-                <View style={styles.inputStatusWrapper}>
-                  <Text
-                    numberOfLines={1}
+            {(() => {
+              const isMicBusy = micState.isRecording || micState.isTranscribing;
+              const isExpanded = !isMicBusy && inputHeight > MIN_INPUT_HEIGHT;
+
+              const actionButtons = (
+                <View style={isExpanded ? styles.inputActionsExpanded : styles.inputActionsInline}>
+                  <ChatMicButton
+                    onSpeechResult={handleVoiceInput}
+                    onRecordingStateChange={setMicState}
+                    isDarkMode={isDarkMode}
+                    isVisible={isVisible}
+                  />
+
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    disabled={!inputText.trim() || loading}
                     style={[
-                      styles.inputStatusText,
-                      { color: micState.isRecording ? '#ef4444' : theme.textSecondary },
+                      styles.sendButton,
+                      inputText.trim() && !loading
+                        ? styles.sendButtonActive
+                        : [styles.sendButtonDisabled, { backgroundColor: theme.cardBg }],
+                      { shadowColor: BRAND },
                     ]}
+                    onPress={() => handleSendMessage(inputText)}
                   >
-                    {micState.isRecording ? 'Listening... tap mic when done' : 'Transcribing...'}
-                  </Text>
+                    <Ionicons
+                      name="arrow-up"
+                      size={18}
+                      color={inputText.trim() && !loading ? '#ffffff' : theme.textSecondary}
+                    />
+                  </TouchableOpacity>
                 </View>
-              ) : (
-                <TextInput
-                  style={[styles.input, { color: theme.textPrimary }]}
-                  placeholder="Ask anything..."
-                  placeholderTextColor={theme.textSecondary}
-                  value={inputText}
-                  onChangeText={setInputText}
-                  onSubmitEditing={() => handleSendMessage(inputText)}
-                  returnKeyType="send"
-                />
-              )}
+              );
 
-              {/* Microphone voice note button */}
-              <ChatMicButton
-                onSpeechResult={handleVoiceInput}
-                onRecordingStateChange={setMicState}
-                isDarkMode={isDarkMode}
-                isVisible={isVisible}
-              />
+              return (
+                <View
+                  style={[
+                    styles.inputRow,
+                    isExpanded && styles.inputRowExpanded,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.inputBorder,
+                    },
+                  ]}
+                >
+                  {isMicBusy ? (
+                    <View style={styles.inputStatusWrapper}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.inputStatusText,
+                          { color: micState.isRecording ? '#ef4444' : theme.textSecondary },
+                        ]}
+                      >
+                        {micState.isRecording ? 'Listening... tap mic when done' : 'Transcribing...'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <TextInput
+                      ref={inputRef}
+                      multiline={true}
+                      scrollEnabled={true}
+                      blurOnSubmit={false}
+                      textAlignVertical="top"
+                      style={[
+                        styles.input,
+                        isExpanded && styles.inputExpanded,
+                        { color: theme.textPrimary, height: inputHeight },
+                      ]}
+                      placeholder="Ask anything..."
+                      placeholderTextColor={theme.textSecondary}
+                      value={inputText}
+                      onChangeText={(text) => {
+                        setInputText(text);
+                        if (!text) setInputHeight(MIN_INPUT_HEIGHT);
+                      }}
+                      onContentSizeChange={(e) => {
+                        const contentH = Math.ceil(e.nativeEvent.contentSize.height);
+                        const next = Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, contentH));
+                        if (next !== inputHeight) {
+                          setInputHeight(next);
+                          if (messages.length > 0) scrollToBottom();
+                        }
+                      }}
+                    />
+                  )}
 
-              <TouchableOpacity
-                activeOpacity={0.7}
-                disabled={!inputText.trim()}
-                style={[
-                  styles.sendButton,
-                  inputText.trim() ? styles.sendButtonActive : [styles.sendButtonDisabled, { backgroundColor: theme.cardBg }],
-                  { shadowColor: BRAND }
-                ]}
-                onPress={() => handleSendMessage(inputText)}
-              >
-                <Ionicons name="arrow-up" size={18} color={inputText.trim() ? '#ffffff' : theme.textSecondary} />
-              </TouchableOpacity>
-            </View>
+                  {actionButtons}
+                </View>
+              );
+            })()}
 
             {/* Daily limit counter */}
             {plan === 'free' ? (
@@ -596,7 +1182,12 @@ export default function AskFocalystModal({ isVisible, onClose, isDarkMode: isDar
                 {messageCount} of 5 daily messages used
               </Text>
             ) : (
-              <Text style={[styles.limitCounter, { color: isDarkMode ? 'rgba(255,255,255,0.72)' : theme.textSecondary }]}>
+              <Text
+                style={[
+                  styles.limitCounter,
+                  { color: isDarkMode ? 'rgba(255,255,255,0.72)' : theme.textSecondary },
+                ]}
+              >
                 Focalyst Pro Active
               </Text>
             )}
@@ -653,12 +1244,6 @@ const styles = StyleSheet.create({
     color: BRAND,
     letterSpacing: -0.3,
   },
-  headerSubtitle: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: TEXT_SECONDARY,
-    marginTop: 2,
-  },
   closeButton: {
     padding: 6,
     borderRadius: 99,
@@ -670,8 +1255,6 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     flexGrow: 1,
   },
-  
-  // Suggestion chips
   suggestionsContainer: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -709,28 +1292,27 @@ const styles = StyleSheet.create({
     marginTop: 16,
     marginBottom: 8,
   },
-
-  // Active chat items
   chatBubbleContainer: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     marginVertical: 8,
     width: '100%',
+    alignSelf: 'stretch',
   },
   userContainer: {
-    justifyContent: 'flex-end',
+    alignItems: 'flex-end',
   },
   aiContainer: {
-    justifyContent: 'flex-start',
+    alignItems: 'flex-start',
   },
   chatBubble: {
     borderRadius: 22,
     paddingHorizontal: 18,
     paddingVertical: 14,
-    maxWidth: '100%',
   },
   userBubble: {
     backgroundColor: BRAND,
     borderBottomRightRadius: 6,
+    maxWidth: '100%',
     shadowColor: BRAND,
     shadowOpacity: 0.12,
     shadowRadius: 8,
@@ -738,22 +1320,74 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   aiBubble: {
+    width: '100%',
+    alignSelf: 'stretch',
     backgroundColor: CARD_BG,
     borderBottomLeftRadius: 6,
     borderWidth: 1,
     borderColor: '#f1f5f9',
-  },
-  loadingBubble: {
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingBottom: 16,
   },
   userText: {
     color: '#ffffff',
     fontSize: 14.5,
     lineHeight: 20,
     fontWeight: '500',
+  },
+
+  // Borderless Claude-style live step indicator & collapsible inline row
+  liveStepCanvasContainer: {
+    paddingVertical: 6,
+    paddingHorizontal: 2,
+  },
+  liveStepWrapper: {
+    gap: 5,
+  },
+  completedStepInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  completedStepInlineText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  liveStepActiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  breathingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    marginRight: 8,
+  },
+  liveStepActiveText: {
+    fontSize: 13,
+    fontWeight: '500',
+    letterSpacing: -0.1,
+  },
+  completedStepsInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 2,
+  },
+  completedStepsInlineLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    maxWidth: 260,
+  },
+  expandedStepsInlineList: {
+    marginTop: 4,
+    paddingLeft: 4,
+    gap: 3,
+  },
+  expandedStepItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  expandedStepItemText: {
+    fontSize: 12,
+    fontWeight: '400',
   },
 
   // Footer Input
@@ -768,27 +1402,51 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#f8fafc',
-    borderRadius: 99,
-    paddingHorizontal: 8,
-    minHeight: 50,
-    height: 52,
+    borderRadius: 24,
+    paddingLeft: 12,
+    paddingRight: 8,
+    paddingVertical: 4,
+    minHeight: 52,
     borderWidth: 1,
     borderColor: '#f1f5f9',
   },
-  iconButton: {
-    padding: 8,
+  inputRowExpanded: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    paddingTop: 8,
+    paddingBottom: 8,
+    paddingHorizontal: 12,
   },
   input: {
     flex: 1,
     fontSize: 14.5,
+    lineHeight: 20,
     color: TEXT_PRIMARY,
     paddingHorizontal: 8,
-    paddingTop: 0,
-    paddingBottom: 0,
-    paddingVertical: 0,
+    paddingTop: 12,
+    paddingBottom: 12,
     marginVertical: 0,
-    textAlignVertical: 'center',
+    textAlignVertical: 'top',
     includeFontPadding: false,
+  },
+  inputExpanded: {
+    flex: 0,
+    width: '100%',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  inputActionsInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  inputActionsExpanded: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    marginTop: 4,
   },
   inputStatusWrapper: {
     flex: 1,
@@ -821,21 +1479,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#cbd5e1',
     shadowOpacity: 0,
   },
-  micButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 4,
-  },
-  micButtonActive: {
-    shadowColor: '#ef4444',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 3,
-  },
   limitCounter: {
     fontSize: 11.5,
     color: TEXT_SECONDARY,
@@ -856,8 +1499,6 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontWeight: '600',
   },
-
-  // Paywall UI bubble
   paywallBubble: {
     backgroundColor: '#eff6ff',
     borderWidth: 1.5,

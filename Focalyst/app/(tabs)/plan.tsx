@@ -20,6 +20,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColumnStyle } from '../../src/layout/adaptive';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { getFirstName } from '../../src/utils/displayName';
 import TaskCard from '../../components/TaskCard';
 import HabitList from '../../components/plan/HabitList';
@@ -270,14 +271,17 @@ export default function PlanTab() {
 
   const displayedTasks = taskViewMode === 'due' ? dueTasks : upcomingTasks;
 
-  // Sync To-Do list to Home Screen Widget (Strictly Due Today & Uncompleted Only)
+  // Sync To-Do list to Home Screen Widget (include incomplete tasks due through +14 days for midnight timeline)
   useEffect(() => {
     if (tasks) {
-      const dueTodayOnly = tasks.filter(
-        (t) => !t.is_completed && (!t.due_date || t.due_date <= todayYYYYMMDD)
+      const cutoff = new Date();
+      cutoff.setDate(cutoff.getDate() + 14);
+      const maxWidgetYMD = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
+      const widgetTasks = tasks.filter(
+        (t) => !t.is_completed && (!t.due_date || String(t.due_date).slice(0, 10) <= maxWidgetYMD)
       );
       syncAllWidgetsFromApp({
-        tasks: dueTodayOnly.map((t) => ({
+        tasks: widgetTasks.map((t) => ({
           id: String(t.id),
           title: t.title || 'Task',
           completed: !!t.is_completed,
@@ -490,14 +494,7 @@ export default function PlanTab() {
       const freshTasks = await queryCache.fetchWithCache(
         cacheKey,
         async () => {
-          const { data, error } = await supabase
-            .from('tasks')
-            .select('*')
-            .eq('user_id', targetUid)
-            .eq('is_completed', false)
-            .order('position', { ascending: true })
-            .order('created_at', { ascending: false });
-          if (error) throw error;
+          const { tasks: data } = await apiFetch<{ tasks: any[] }>('/api/tasks?status=open');
           return data || [];
         },
         60_000,
@@ -536,15 +533,10 @@ export default function PlanTab() {
     );
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({
-          is_completed: nextStatus,
-          completed_at: nextStatus ? new Date().toISOString() : null,
-        })
-        .eq('id', id);
-
-      if (error) throw error;
+      await apiFetch('/api/tasks', {
+        method: 'PATCH',
+        body: JSON.stringify({ id, is_completed: nextStatus }),
+      });
 
       if (nextStatus) {
         completionTimersRef.current[id] = setTimeout(() => {
@@ -582,8 +574,7 @@ export default function PlanTab() {
   const deleteTask = async (id: string) => {
     setTasks((prev) => prev.filter((t) => t.id !== id));
     try {
-      const { error } = await supabase.from('tasks').delete().eq('id', id);
-      if (error) throw error;
+      await apiFetch(`/api/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to delete task');
       fetchTasks();
@@ -602,11 +593,10 @@ export default function PlanTab() {
     });
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({ due_date: todayStr })
-        .eq('id', task.id);
-      if (error) throw error;
+      await apiFetch('/api/tasks', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: task.id, due_date: todayStr }),
+      });
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to move task to today');
       fetchTasks(true);
@@ -615,18 +605,14 @@ export default function PlanTab() {
 
   const syncTaskOrder = async (newOrderData: any[]) => {
     try {
-      const updates = newOrderData.map((task, index) => ({
-        id: task.id,
-        user_id: userId,
-        title: task.title,
-        position: index,
-      }));
-
-      const { error } = await supabase
-        .from('tasks')
-        .upsert(updates, { onConflict: 'id' });
-
-      if (error) throw error;
+      await Promise.all(
+        newOrderData.map((task, index) =>
+          apiFetch('/api/tasks', {
+            method: 'PATCH',
+            body: JSON.stringify({ id: task.id, position: index }),
+          })
+        )
+      );
     } catch (e) {
       console.error('Error syncing task order:', e);
     }
@@ -642,11 +628,9 @@ export default function PlanTab() {
     const now = new Date();
     const todayDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     try {
-      const { data, error } = await supabase
-        .from('reminders')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('day', todayDateStr);
+      const { reminders: data } = await apiFetch<{ reminders: any[] }>(
+        `/api/reminders?from=${encodeURIComponent(todayDateStr)}&to=${encodeURIComponent(todayDateStr)}`
+      );
       if (data) {
         setTodaysEventCount(data.length);
       }
@@ -735,69 +719,67 @@ export default function PlanTab() {
         return 'All-day';
       };
 
-      // Filter events occurring today
-      const todayReminders = (rawRemindersList || []).filter(
-        (r: any) => !r.is_completed && !r.isCompleted && doesReminderOccurOnDate(r, todayYMD)
-      );
+      const toLocalYMD = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-      // If today has no uncompleted events, fallback to selected/upcoming date's events
-      const targetReminders =
-        todayReminders.length > 0
-          ? todayReminders
-          : (rawRemindersList || []).filter(
-              (r: any) => !r.is_completed && !r.isCompleted && doesReminderOccurOnDate(r, selectedYMD)
-            );
+      const formatSortTime = (starts?: string, allDayVal?: boolean) => {
+        if (allDayVal || !starts) return '00:00';
+        return String(starts).slice(0, 5);
+      };
 
-      const mappedEvents: CalendarEventItem[] = targetReminders.map((r: any) => ({
-        id: String(r.id),
-        title: r.title || 'Untitled Event',
-        timeLabel: formatTime(r.start_time || r.starts, r.end_time || r.ends, r.all_day ?? r.allDay),
-        category: r.tag || 'Work',
-        accentColor: getCategoryAccent(r.tag, r.color),
-        completed: !!(r.is_completed ?? r.isCompleted),
-        dateIso: r.day || todayYMD,
-        isToday: true,
-      }));
+      // Expand incomplete events & reminders across today through +14 days for the 8-day midnight timeline
+      const expandedEvents: CalendarEventItem[] = [];
+      for (let offset = 0; offset <= 14; offset++) {
+        const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
+        const dateYMD = toLocalYMD(d);
+        const dayReminders = (rawRemindersList || []).filter(
+          (r: any) => !r.is_completed && !r.isCompleted && doesReminderOccurOnDate(r, dateYMD)
+        );
+        for (const r of dayReminders) {
+          const isAllDay = !!(r.all_day ?? r.allDay);
+          const starts = r.start_time || r.starts;
+          const ends = r.end_time || r.ends;
+          expandedEvents.push({
+            id: offset === 0 ? String(r.id) : `${r.id}_${dateYMD}`,
+            title: r.title || 'Untitled Event',
+            timeLabel: formatTime(starts, ends, isAllDay),
+            sortTime: formatSortTime(starts, isAllDay),
+            category: r.tag || 'Work',
+            accentColor: getCategoryAccent(r.tag, r.color),
+            completed: false,
+            dateIso: dateYMD,
+            isToday: offset === 0,
+          });
+        }
+      }
 
-      // Build upcoming events (future days) for systemMedium right column
-      const todayDate = new Date(todayYMD);
-      const tomorrowDate = new Date(todayDate);
-      tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-      const tomorrowYMD = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
-
-      const futureReminders = (rawRemindersList || []).filter((r: any) => {
-        if (r.is_completed || r.isCompleted) return false;
-        const rDay = r.day;
-        return rDay && rDay > todayYMD;
-      });
-      futureReminders.sort((a: any, b: any) => {
-        const cmp = (a.day || '').localeCompare(b.day || '');
-        if (cmp !== 0) return cmp;
-        return (a.start_time || a.starts || '').localeCompare(b.start_time || b.starts || '');
-      });
-
-      const upcomingMapped: CalendarEventItem[] = futureReminders.slice(0, 5).map((r: any) => {
-        const dateObj = new Date(r.day + 'T00:00:00');
-        const isTomorrow = r.day === tomorrowYMD;
-        const dateHeader = isTomorrow
-          ? 'TOMORROW'
-          : dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase() +
-            ', ' + dateObj.getDate() + ' ' +
-            dateObj.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
-        return {
-          id: String(r.id),
-          title: r.title || 'Untitled Event',
-          timeLabel: formatTime(r.start_time || r.starts, r.end_time || r.ends, r.all_day ?? r.allDay),
-          category: r.tag || 'Work',
-          accentColor: getCategoryAccent(r.tag, r.color),
-          completed: false,
-          dateIso: r.day,
-          dateHeader,
-          isToday: false,
-        };
+      expandedEvents.sort((a, b) => {
+        const dateCmp = (a.dateIso || '').localeCompare(b.dateIso || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (a.sortTime || '00:00').localeCompare(b.sortTime || '00:00');
       });
 
-      syncAllWidgetsFromApp({ calendarEvents: mappedEvents, upcomingCalendarEvents: upcomingMapped });
+      const tomorrowDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+      const tomorrowYMD = toLocalYMD(tomorrowDate);
+      const upcomingMapped: CalendarEventItem[] = expandedEvents
+        .filter((e) => (e.dateIso || '') > todayYMD)
+        .slice(0, 5)
+        .map((e) => {
+          const dateObj = new Date(`${e.dateIso}T00:00:00`);
+          const isTomorrow = e.dateIso === tomorrowYMD;
+          const dateHeader = isTomorrow
+            ? 'TOMORROW'
+            : `${dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()}, ${dateObj.getDate()} ${dateObj
+                .toLocaleDateString('en-US', { month: 'short' })
+                .toUpperCase()}`;
+          return {
+            ...e,
+            dateHeader,
+            isToday: false,
+          };
+        });
+
+      syncAllWidgetsFromApp({ calendarEvents: expandedEvents, upcomingCalendarEvents: upcomingMapped });
     } catch (e) {
       console.warn('Error syncing calendar events to widget:', e);
     }
@@ -809,13 +791,7 @@ export default function PlanTab() {
       const activeUid = userId || authData?.user?.id;
       if (!activeUid) return;
 
-      const { data, error } = await supabase
-        .from('reminders')
-        .select('*')
-        .eq('user_id', activeUid)
-        .order('created_at', { ascending: true });
-
-      if (error) throw error;
+      const { reminders: data } = await apiFetch<{ reminders: any[] }>('/api/reminders');
       if (data) {
         setAllUserReminders(data);
 
@@ -952,12 +928,32 @@ export default function PlanTab() {
 
   // Task 5: Listen for AI tool execution events to refresh Plan tab data immediately
   useEffect(() => {
-    const subscription = DeviceEventEmitter.addListener('refreshPlanData', () => {
+    const refreshAllPlanAndCalendar = () => {
+      if (userId) {
+        queryCache.invalidatePrefix(`user:${userId}:tasks`);
+        queryCache.invalidatePrefix(`user:${userId}:reminders`);
+        queryCache.invalidate(`user:${userId}:habits_v2`);
+        queryCache.invalidatePrefix(`user:${userId}:habits`);
+      }
       fetchTasks(true);
-      setHabitRefreshKey(prev => prev + 1);
+      void fetchReminders();
+      void fetchTodaysEventCount();
+      setHabitRefreshKey((prev) => prev + 1);
+    };
+
+    const subPlan = DeviceEventEmitter.addListener('refreshPlanData', refreshAllPlanAndCalendar);
+    const subRem = DeviceEventEmitter.addListener('refreshReminders', () => {
+      if (userId) {
+        queryCache.invalidatePrefix(`user:${userId}:reminders`);
+      }
+      void fetchReminders();
+      void fetchTodaysEventCount();
     });
-    return () => subscription.remove();
-  }, [userId]);
+    return () => {
+      subPlan.remove();
+      subRem.remove();
+    };
+  }, [userId, selectedDay, currentMonth, currentYear]);
 
   const handleReadNow = async () => {
     await markReportDismissedThisWeek(userId, supabase);
@@ -1052,34 +1048,27 @@ export default function PlanTab() {
         is_starred: false,
       };
 
-      let insertResult = await supabase
-        .from('reminders')
-        .insert([payload])
-        .select()
-        .single();
-
-      // Safe fallback if optional new columns trigger schema error
-      if (insertResult.error) {
-        console.warn('Initial insert with all fields failed, trying core payload fallback:', insertResult.error);
-        const fallbackPayload = {
-          user_id: activeUid,
-          title: reminderTitle.trim(),
-          all_day: allDay,
-          day: selectedDate,
-          start_time: startsTime,
-          end_time: endsTime,
-          repeat: repeatOption,
-        };
-        insertResult = await supabase
-          .from('reminders')
-          .insert([fallbackPayload])
-          .select()
-          .single();
-      }
-
-      if (insertResult.error) throw insertResult.error;
-
-      const createdReminder = insertResult.data;
+      const { reminder: createdReminder } = await apiFetch<{ reminder: any }>('/api/reminders', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: payload.title,
+          description: payload.description,
+          all_day: payload.all_day,
+          day: payload.day,
+          reminder_date: payload.day,
+          start_time: payload.start_time,
+          end_time: payload.end_time,
+          repeat: payload.repeat,
+          repeat_mode: payload.repeat_mode,
+          custom_every: payload.custom_every,
+          custom_unit: payload.custom_unit,
+          custom_frequency: payload.custom_unit,
+          color: payload.color,
+          tag: payload.tag,
+          is_completed: false,
+          is_starred: false,
+        }),
+      });
       const createdId = createdReminder?.id;
 
       setDbError(null);
@@ -1165,12 +1154,7 @@ export default function PlanTab() {
         delete notifIdMapRef.current[id];
       }
 
-      const { error } = await supabase
-        .from('reminders')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
+      await apiFetch(`/api/reminders?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       setDbError(null);
       await fetchReminders();
       fetchTodaysEventCount();
@@ -3130,6 +3114,7 @@ const styles = StyleSheet.create({
   },
   repeatModalContent: {
     width: '80%',
+    maxWidth: 380,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     paddingVertical: 8,

@@ -2,8 +2,10 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import {
+  AzureOwnershipError,
   getHabitsByUser,
   upsertHabit,
+  patchHabit,
   deleteHabit,
 } from '@/lib/server/azure-db';
 
@@ -59,8 +61,40 @@ export async function POST(req: NextRequest) {
     const habit = await upsertHabit(auth.user.id, body);
     return NextResponse.json({ habit }, { status: 200, headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[habits:post]', err?.message || err);
     return NextResponse.json({ error: 'Failed to save habit' }, { status: 500, headers: cors });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const cors = corsHeaders(req);
+  if (!originAllowed(req)) {
+    return NextResponse.json({ error: 'Origin not allowed' }, { status: 403, headers: cors });
+  }
+
+  const auth = await requireUser(req);
+  if (!auth) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
+  }
+
+  try {
+    const body = await req.json();
+    const { id, ...rest } = body;
+    if (!id) {
+      return NextResponse.json({ error: 'Habit ID is required' }, { status: 400, headers: cors });
+    }
+
+    const habit = await patchHabit(auth.user.id, id, rest);
+    if (!habit) {
+      return NextResponse.json({ error: 'Habit not found' }, { status: 404, headers: cors });
+    }
+    return NextResponse.json({ habit }, { headers: cors });
+  } catch (err: any) {
+    console.error('[habits:patch]', err?.message || err);
+    return NextResponse.json({ error: 'Failed to update habit' }, { status: 500, headers: cors });
   }
 }
 

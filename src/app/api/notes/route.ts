@@ -2,6 +2,7 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import {
+  AzureOwnershipError,
   getNotesByUser,
   upsertNote,
   deleteNote,
@@ -30,16 +31,17 @@ export async function GET(req: NextRequest) {
 
   try {
     const url = new URL(req.url);
-    const pinnedParam = url.searchParams.get('is_pinned');
-    const isPinned = pinnedParam !== null ? pinnedParam === 'true' : undefined;
-    const archivedParam = url.searchParams.get('is_archived');
-    const isArchived = archivedParam !== null ? archivedParam === 'true' : undefined;
+    const favParam = url.searchParams.get('is_favourite') ?? url.searchParams.get('is_favorite');
+    const isFavourite = favParam !== null ? favParam === 'true' : undefined;
+    const noteType = url.searchParams.get('note_type') || undefined;
+    const folder = url.searchParams.get('folder') || undefined;
     const search = url.searchParams.get('search') || undefined;
     const limit = url.searchParams.get('limit') ? parseInt(url.searchParams.get('limit')!, 10) : undefined;
 
     const notes = await getNotesByUser(auth.user.id, {
-      isPinned,
-      isArchived,
+      isFavourite,
+      noteType,
+      folder,
       search,
       limit,
     });
@@ -74,6 +76,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ note }, { status: 200, headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[notes:post]', err?.message || err);
     return NextResponse.json({ error: 'Failed to save note' }, { status: 500, headers: cors });
   }

@@ -1,9 +1,9 @@
 import 'server-only';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { McpNotFound, must, PHONE_NOTE } from '../run';
+import { McpNotFound, McpUserError, PHONE_NOTE } from '../run';
 import { addDays, todayIn } from '../time';
-import { getHabitsByUser } from '@/lib/server/azure-db';
+import { AzureOwnershipError, getHabitsByUser, logHabit, upsertHabit } from '@/lib/server/azure-db';
 import {
   READ,
   bestRun,
@@ -66,31 +66,15 @@ export function registerHabitTools(server: McpServer, { writes }: { writes: bool
       annotations: READ,
     },
     async (args, { sb, userId, tz }) => {
-      let habit: { id: string; name: string; frequency?: string | null; custom_days?: number[] | null } | null = null;
-      try {
-        const azHabits = await getHabitsByUser(userId);
-        const match = azHabits.find((h) => h.id === args.habit_id);
-        if (match) {
-          habit = {
-            id: match.id,
-            name: match.name,
-            frequency: match.frequency,
-            custom_days: match.custom_days,
-          };
-        }
-      } catch {}
-
-      if (!habit) {
-        habit = (must(
-          await sb
-            .from('habits')
-            .select('id, name, frequency, custom_days')
-            .eq('id', args.habit_id)
-            .eq('user_id', userId)
-            .maybeSingle()
-        ) as { id: string; name: string; frequency?: string | null; custom_days?: number[] | null } | null);
-      }
-      if (!habit) throw new McpNotFound();
+      const azHabits = await getHabitsByUser(userId);
+      const match = azHabits.find((h) => h.id === args.habit_id);
+      if (!match) throw new McpNotFound();
+      const habit = {
+        id: match.id,
+        name: match.name,
+        frequency: match.frequency,
+        custom_days: match.custom_days,
+      };
 
       const today = todayIn(tz);
       const from = addDays(today, -(args.days - 1));
@@ -124,11 +108,17 @@ export function registerHabitTools(server: McpServer, { writes }: { writes: bool
       }),
       annotations: writeHints(false),
     },
-    async (args, { sb, callId }) => {
-      const created = must(
-        await sb.rpc('mcp_create_habit', { p_call_id: callId, p_name: args.name, p_icon: args.icon || null })
-      );
-      return { created, note: PHONE_NOTE };
+    async (args, { userId }) => {
+      const row = await upsertHabit(userId, {
+        name: args.name,
+        icon: args.icon || null,
+        frequency: 'daily',
+        is_active: true,
+      });
+      return {
+        created: { id: row.id, name: row.name, icon: row.icon, frequency: row.frequency },
+        note: PHONE_NOTE,
+      };
     }
   );
 
@@ -145,11 +135,23 @@ export function registerHabitTools(server: McpServer, { writes }: { writes: bool
       }),
       annotations: writeHints(true),
     },
-    async (args, { sb, callId }) => {
-      const logged = must(
-        await sb.rpc('mcp_log_habit', { p_call_id: callId, p_habit_id: args.habit_id, p_date: args.date ?? null })
-      );
-      return { logged, note: PHONE_NOTE };
+    async (args, { userId, tz }) => {
+      const today = todayIn(tz);
+      const targetDate = args.date ?? today;
+      const oldestAllowed = addDays(today, -7);
+      if (targetDate > today || targetDate < oldestAllowed) {
+        throw new McpUserError('Date must be today or up to 7 days back.');
+      }
+      try {
+        const row = await logHabit(userId, args.habit_id, targetDate);
+        return {
+          logged: { id: row.id, habit_id: row.habit_id, date: String(row.completed_date).slice(0, 10) },
+          note: PHONE_NOTE,
+        };
+      } catch (e) {
+        if (e instanceof AzureOwnershipError) throw new McpNotFound();
+        throw e;
+      }
     }
   );
 }

@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { Modal } from '@/components/desktop/ui/Modal';
-import { createClient } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { usePlan, Reminder } from '@/context/PlanContext';
 import { localDateStr } from '@/lib/utils/date';
@@ -53,7 +53,6 @@ export function ReminderModal({
 }: ReminderModalProps) {
   const { user } = useAuth();
   const { refreshData } = usePlan();
-  const supabase = createClient();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -133,64 +132,34 @@ export function ReminderModal({
       }
 
       const payload: Record<string, any> = {
-        user_id: user.id,
         title: title.trim(),
         description: description.trim() || null,
         all_day: allDay,
         day: date,
-        start_time: allDay ? null : startTime,
-        end_time: allDay ? null : endTime,
+        reminder_date: date,
+        start_time: allDay ? '09:00' : startTime,
+        end_time: allDay ? '10:00' : endTime,
         repeat,
         repeat_mode: repeat,
+        custom_every: repeat === 'Custom' ? customEvery : null,
+        custom_unit: repeat === 'Custom' ? customFrequency : null,
+        custom_frequency: repeat === 'Custom' ? customFrequency : null,
         color,
         tag,
-        category: tag,
         is_starred: isStarred,
         is_completed: reminderToEdit?.is_completed || false,
       };
 
       if (reminderToEdit) {
-        let { error: updateErr } = await supabase
-          .from('reminders')
-          .update(payload)
-          .eq('id', reminderToEdit.id);
-
-        if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.toLowerCase().includes('column'))) {
-          const fallback = {
-            title: title.trim(),
-            description: description.trim() || null,
-            all_day: allDay,
-            day: date,
-            start_time: allDay ? null : startTime,
-            end_time: allDay ? null : endTime,
-            repeat,
-            color,
-            tag,
-            is_starred: isStarred,
-          };
-          const res = await supabase.from('reminders').update(fallback).eq('id', reminderToEdit.id);
-          updateErr = res.error;
-        }
-        if (updateErr) throw updateErr;
+        await apiFetch('/api/reminders', {
+          method: 'PATCH',
+          body: JSON.stringify({ id: reminderToEdit.id, ...payload }),
+        });
       } else {
-        let { error: insertErr } = await supabase.from('reminders').insert([payload]);
-
-        if (insertErr && (insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column'))) {
-          const fallback = {
-            user_id: user.id,
-            title: title.trim(),
-            all_day: allDay,
-            day: date,
-            start_time: allDay ? null : startTime,
-            end_time: allDay ? null : endTime,
-            repeat,
-            color,
-            tag,
-          };
-          const res = await supabase.from('reminders').insert([fallback]);
-          insertErr = res.error;
-        }
-        if (insertErr) throw insertErr;
+        await apiFetch('/api/reminders', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
       }
 
       await refreshData();

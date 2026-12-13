@@ -368,9 +368,15 @@ async function migrate() {
     console.error('subtasks migration error:', err);
   }
 
-  // 6. habit_logs (disable trigger during bulk insert, then recalculate streaks)
+  // 6. habit_logs (disable trigger during bulk insert if present, then recalculate streaks)
   try {
-    await pgClient.query('alter table public.habit_logs disable trigger trg_habit_logs_recalculate_streak;');
+    await pgClient.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_habit_logs_recalculate_streak') THEN
+          ALTER TABLE public.habit_logs DISABLE TRIGGER trg_habit_logs_recalculate_streak;
+        END IF;
+      END $$;
+    `);
     const rows = await fetchAllSupabaseRows('habit_logs');
     let migrated = 0;
     for (const r of rows) {
@@ -380,8 +386,7 @@ async function migrate() {
         ) values (
           $1, $2, $3, coalesce($4, current_date), coalesce($5, now())
         )
-        on conflict (id) do update set
-          completed_date = excluded.completed_date`,
+        on conflict do nothing`,
         [
           r.id,
           r.habit_id,
@@ -392,7 +397,13 @@ async function migrate() {
       );
       if ((res.rowCount ?? 0) > 0) migrated++;
     }
-    await pgClient.query('alter table public.habit_logs enable trigger trg_habit_logs_recalculate_streak;');
+    await pgClient.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_habit_logs_recalculate_streak') THEN
+          ALTER TABLE public.habit_logs ENABLE TRIGGER trg_habit_logs_recalculate_streak;
+        END IF;
+      END $$;
+    `);
     // Recalculate habit streaks
     try {
       await pgClient.query('select public.recalculate_all_habit_streaks();');

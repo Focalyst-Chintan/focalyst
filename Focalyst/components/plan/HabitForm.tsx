@@ -11,15 +11,22 @@ import {
   ActivityIndicator,
   Modal,
   Platform,
+  Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColumnStyle, useSheetFrame } from '../../src/layout/adaptive';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useUser } from '../../src/utils/UserContext';
 import { useNotifications } from '../../src/hooks/useNotifications';
+import { ColorWheelModal } from '../ui/ColorWheelModal';
+import {
+  CalendarDatePickerModal,
+  parseLocalDateString,
+  toLocalDateKey,
+} from '../ui/CalendarDatePickerModal';
 
 interface HabitFormProps {
   isOpen: boolean;
@@ -70,9 +77,9 @@ export default function HabitForm({
   const [selectedIcon, setSelectedIcon] = useState('🎯');
   const [selectedColor, setSelectedColor] = useState('#3B82F6');
   const [showCustomColorModal, setShowCustomColorModal] = useState(false);
-  const [customHexInput, setCustomHexInput] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [datePickerMode, setDatePickerMode] = useState<'start' | 'end' | null>(null);
   
   // Repeat days: Mon=1, Tue=2, Wed=3, Thu=4, Fri=5, Sat=6, Sun=0
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
@@ -183,6 +190,8 @@ export default function HabitForm({
         setDurationMinutes(30);
       }
       setShowTimePicker(false);
+      setDatePickerMode(null);
+      setShowCustomColorModal(false);
     }
   }, [isOpen, editingHabit]);
 
@@ -210,30 +219,23 @@ export default function HabitForm({
   };
 
   const handleCustomPalettePress = () => {
-    if (Platform.OS === 'ios') {
-      Alert.prompt(
-        'Custom Color',
-        'Enter a hex color code (e.g. #3B82F6 or #8b5cf6):',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Apply',
-            onPress: (val?: string) => {
-              if (val && val.trim()) {
-                let hex = val.trim();
-                if (!hex.startsWith('#')) hex = '#' + hex;
-                setSelectedColor(hex);
-              }
-            },
-          },
-        ],
-        'plain-text',
-        selectedColor
-      );
-    } else {
-      setCustomHexInput(selectedColor);
-      setShowCustomColorModal(true);
+    setShowCustomColorModal(true);
+  };
+
+  const handleDateSelected = (formattedDate: string) => {
+    if (datePickerMode === 'start') {
+      setStartDate(formattedDate);
+      if (formattedDate && endDate) {
+        const newStart = parseLocalDateString(formattedDate);
+        const existingEnd = parseLocalDateString(endDate);
+        if (newStart && existingEnd && toLocalDateKey(newStart) > toLocalDateKey(existingEnd)) {
+          setEndDate('');
+        }
+      }
+    } else if (datePickerMode === 'end') {
+      setEndDate(formattedDate);
     }
+    setDatePickerMode(null);
   };
 
   const handleSubmit = async () => {
@@ -266,19 +268,22 @@ export default function HabitForm({
       const extendedPayload: any = {
         ...corePayload,
       };
-      if (startDate.trim()) extendedPayload.start_date = startDate.trim();
-      if (endDate.trim()) extendedPayload.end_date = endDate.trim();
+      if (startDate.trim()) {
+        extendedPayload.start_date = startDate.trim();
+      } else if (editingHabit?.start_date) {
+        extendedPayload.start_date = null;
+      }
+      if (endDate.trim()) {
+        extendedPayload.end_date = endDate.trim();
+      } else if (editingHabit?.end_date) {
+        extendedPayload.end_date = null;
+      }
       if (remindersEnabled && durationMinutes) extendedPayload.duration_minutes = durationMinutes;
 
       // Free plan habit limit check
       if (!editingHabit && profile && !profile.isPro) {
-        const { count, error: countError } = await supabase
-          .from('habits')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', userId)
-          .eq('is_active', true);
-
-        if (count !== null && count >= 2) {
+        const { habits: activeHabits } = await apiFetch<{ habits: any[] }>('/api/habits?active=true');
+        if (activeHabits && activeHabits.length >= 2) {
           setSubmitting(false);
           onClose();
           router.push('/paywall');
@@ -288,24 +293,22 @@ export default function HabitForm({
 
       const executeSave = async (payloadToUse: any) => {
         if (editingHabit) {
-          return await supabase
-            .from('habits')
-            .update(payloadToUse)
-            .eq('id', editingHabit.id)
-            .select()
-            .single();
+          const { habit } = await apiFetch<{ habit: any }>('/api/habits', {
+            method: 'PATCH',
+            body: JSON.stringify({ id: editingHabit.id, ...payloadToUse }),
+          });
+          return { data: habit, error: null as any };
         } else {
-          const insertPayload = {
-            ...payloadToUse,
-            current_streak: 0,
-            longest_streak: 0,
-            is_active: true,
-          };
-          return await supabase
-            .from('habits')
-            .insert([insertPayload])
-            .select()
-            .single();
+          const { habit } = await apiFetch<{ habit: any }>('/api/habits', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...payloadToUse,
+              current_streak: 0,
+              longest_streak: 0,
+              is_active: true,
+            }),
+          });
+          return { data: habit, error: null as any };
         }
       };
 
@@ -420,33 +423,49 @@ export default function HabitForm({
             {/* Field: Choose Icon */}
             <View style={styles.formField}>
               <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Choose Icon</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.iconScroll}>
-                <View style={styles.iconList}>
-                  {EMOJIS.map((emoji) => {
-                    const isActive = selectedIcon === emoji;
-                    return (
-                      <TouchableOpacity
-                        key={emoji}
-                        style={[
-                          styles.iconItem,
-                          { backgroundColor: theme.cardBg },
-                          isActive && { borderColor: theme.accentBlue, borderWidth: 2, backgroundColor: isDarkMode ? '#151B2E' : '#ffffff' },
-                        ]}
-                        onPress={() => setSelectedIcon(emoji)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.emojiText}>{emoji}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled={true}
+                directionalLockEnabled={true}
+                canCancelContentTouches={true}
+                keyboardShouldPersistTaps="handled"
+                style={styles.iconScroll}
+                contentContainerStyle={styles.iconScrollContent}
+              >
+                {EMOJIS.map((emoji) => {
+                  const isActive = selectedIcon === emoji;
+                  return (
+                    <TouchableOpacity
+                      key={emoji}
+                      style={[
+                        styles.iconItem,
+                        { backgroundColor: theme.cardBg },
+                        isActive && { borderColor: theme.accentBlue, borderWidth: 2, backgroundColor: isDarkMode ? '#151B2E' : '#ffffff' },
+                      ]}
+                      onPress={() => setSelectedIcon(emoji)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.emojiText}>{emoji}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             </View>
 
             {/* Field: Color Swatches */}
             <View style={styles.formField}>
               <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Color</Text>
-              <View style={styles.colorList}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled={true}
+                directionalLockEnabled={true}
+                canCancelContentTouches={true}
+                keyboardShouldPersistTaps="handled"
+                style={styles.colorScroll}
+                contentContainerStyle={styles.colorScrollContent}
+              >
                 {COLORS.map((color) => {
                   const isActive = selectedColor.toLowerCase() === color.toLowerCase();
                   return (
@@ -474,6 +493,7 @@ export default function HabitForm({
                       styles.colorItem,
                       { backgroundColor: selectedColor, borderColor: theme.accentBlue, borderWidth: 3 },
                     ]}
+                    onPress={handleCustomPalettePress}
                     activeOpacity={0.8}
                   >
                     <Ionicons name="checkmark" size={16} color="#ffffff" />
@@ -481,14 +501,27 @@ export default function HabitForm({
                 )}
 
                 {/* Custom Palette Button */}
-                <TouchableOpacity 
-                  style={[styles.customPaletteButton, { backgroundColor: theme.cardBg }]} 
-                  onPress={handleCustomPalettePress}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="color-palette-outline" size={20} color={theme.textSecondary} />
-                </TouchableOpacity>
-              </View>
+                {(() => {
+                  const isCustomActive = !COLORS.map(c => c.toLowerCase()).includes(selectedColor.toLowerCase());
+                  return (
+                    <TouchableOpacity
+                      style={[
+                        styles.customPaletteButton,
+                        { backgroundColor: theme.cardBg },
+                        isCustomActive && { borderColor: theme.accentBlue, borderWidth: 2 },
+                      ]}
+                      onPress={handleCustomPalettePress}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons
+                        name="color-palette-outline"
+                        size={20}
+                        color={isCustomActive ? theme.accentBlue : theme.textSecondary}
+                      />
+                    </TouchableOpacity>
+                  );
+                })()}
+              </ScrollView>
             </View>
 
             {/* Field: Set a goal */}
@@ -496,28 +529,66 @@ export default function HabitForm({
               <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Set a goal</Text>
               <View style={styles.datesGrid}>
                 {/* Start Date */}
-                <View style={[styles.dateInputWrapper, { backgroundColor: theme.cardBg }]}>
-                  <TextInput
-                    style={[styles.dateInput, { color: theme.textPrimary }]}
-                    placeholder="dd/mm/yyyy"
-                    placeholderTextColor={theme.textSecondary}
-                    value={startDate}
-                    onChangeText={setStartDate}
-                  />
+                <Pressable
+                  style={[styles.dateInputWrapper, { backgroundColor: theme.cardBg }]}
+                  onPress={() => setDatePickerMode('start')}
+                >
+                  <View style={styles.dateFieldContent}>
+                    <Text style={[styles.dateSubLabel, { color: theme.textSecondary }]}>
+                      Start date
+                    </Text>
+                    <Text
+                      style={[
+                        styles.dateValueText,
+                        { color: startDate ? theme.textPrimary : theme.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {startDate || 'dd/mm/yyyy'}
+                    </Text>
+                  </View>
+                  {startDate ? (
+                    <TouchableOpacity
+                      onPress={() => setStartDate('')}
+                      hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                      style={styles.dateClearBtn}
+                    >
+                      <Ionicons name="close-circle" size={16} color={theme.textSecondary} />
+                    </TouchableOpacity>
+                  ) : null}
                   <Ionicons name="calendar-outline" size={16} color={theme.textSecondary} style={styles.dateIcon} />
-                </View>
+                </Pressable>
 
                 {/* End Date */}
-                <View style={[styles.dateInputWrapper, { backgroundColor: theme.cardBg }]}>
-                  <TextInput
-                    style={[styles.dateInput, { color: theme.textPrimary }]}
-                    placeholder="dd/mm/yyyy"
-                    placeholderTextColor={theme.textSecondary}
-                    value={endDate}
-                    onChangeText={setEndDate}
-                  />
+                <Pressable
+                  style={[styles.dateInputWrapper, { backgroundColor: theme.cardBg }]}
+                  onPress={() => setDatePickerMode('end')}
+                >
+                  <View style={styles.dateFieldContent}>
+                    <Text style={[styles.dateSubLabel, { color: theme.textSecondary }]}>
+                      End date
+                    </Text>
+                    <Text
+                      style={[
+                        styles.dateValueText,
+                        { color: endDate ? theme.textPrimary : theme.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {endDate || 'dd/mm/yyyy'}
+                    </Text>
+                  </View>
+                  {endDate ? (
+                    <TouchableOpacity
+                      onPress={() => setEndDate('')}
+                      hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                      style={styles.dateClearBtn}
+                    >
+                      <Ionicons name="close-circle" size={16} color={theme.textSecondary} />
+                    </TouchableOpacity>
+                  ) : null}
                   <Ionicons name="calendar-outline" size={16} color={theme.textSecondary} style={styles.dateIcon} />
-                </View>
+                </Pressable>
               </View>
             </View>
 
@@ -701,58 +772,29 @@ export default function HabitForm({
               />
             )}
 
-            {/* Custom Color Modal for Android/Web */}
-            {showCustomColorModal && (
-              <Modal
-                visible={showCustomColorModal}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setShowCustomColorModal(false)}
-              >
-                <TouchableOpacity
-                  style={styles.timePickerOverlay}
-                  activeOpacity={1}
-                  onPress={() => setShowCustomColorModal(false)}
-                >
-                  <View
-                    style={[styles.customColorModalContainer, { backgroundColor: theme.cardBg, borderColor: theme.borderColor }]}
-                    onStartShouldSetResponder={() => true}
-                  >
-                    <Text style={[styles.customColorTitle, { color: theme.textPrimary }]}>Custom Hex Color</Text>
-                    <TextInput
-                      style={[styles.customColorInput, { backgroundColor: theme.bg, color: theme.textPrimary, borderColor: theme.borderColor }]}
-                      value={customHexInput}
-                      onChangeText={setCustomHexInput}
-                      placeholder="#3B82F6"
-                      placeholderTextColor={theme.textSecondary}
-                      autoCapitalize="characters"
-                      maxLength={7}
-                    />
-                    <View style={styles.customColorButtonsRow}>
-                      <TouchableOpacity
-                        style={[styles.customColorCancelBtn, { borderColor: theme.borderColor }]}
-                        onPress={() => setShowCustomColorModal(false)}
-                      >
-                        <Text style={{ color: theme.textSecondary, fontWeight: '600' }}>Cancel</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.customColorApplyBtn, { backgroundColor: theme.accentBlue }]}
-                        onPress={() => {
-                          let hex = customHexInput.trim();
-                          if (hex) {
-                            if (!hex.startsWith('#')) hex = '#' + hex;
-                            setSelectedColor(hex);
-                          }
-                          setShowCustomColorModal(false);
-                        }}
-                      >
-                        <Text style={{ color: '#ffffff', fontWeight: '700' }}>Apply</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              </Modal>
-            )}
+            {/* Custom Color Wheel Modal */}
+            <ColorWheelModal
+              visible={showCustomColorModal}
+              initialColor={selectedColor}
+              isDarkMode={isDarkMode}
+              previewIcon={selectedIcon}
+              onCancel={() => setShowCustomColorModal(false)}
+              onApply={(hex) => {
+                setSelectedColor(hex);
+                setShowCustomColorModal(false);
+              }}
+            />
+
+            {/* Goal Calendar Date Picker Modal */}
+            <CalendarDatePickerModal
+              visible={datePickerMode !== null}
+              mode={datePickerMode ?? 'start'}
+              startDate={startDate}
+              endDate={endDate}
+              isDarkMode={isDarkMode}
+              onCancel={() => setDatePickerMode(null)}
+              onSelectDate={handleDateSelected}
+            />
 
             {/* Save Button */}
             <TouchableOpacity
@@ -824,12 +866,15 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   iconScroll: {
+    alignSelf: 'stretch',
+    flexGrow: 0,
     marginHorizontal: -24,
-    paddingHorizontal: 24,
   },
-  iconList: {
+  iconScrollContent: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
+    paddingHorizontal: 24,
     paddingVertical: 4,
   },
   iconItem: {
@@ -842,10 +887,17 @@ const styles = StyleSheet.create({
   emojiText: {
     fontSize: 22,
   },
-  colorList: {
+  colorScroll: {
+    alignSelf: 'stretch',
+    flexGrow: 0,
+    marginHorizontal: -24,
+  },
+  colorScrollContent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 4,
   },
   colorItem: {
     width: 40,
@@ -864,23 +916,35 @@ const styles = StyleSheet.create({
   datesGrid: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 16,
+    gap: 12,
   },
   dateInputWrapper: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 14,
-    paddingHorizontal: 16,
-    height: 52,
+    paddingHorizontal: 14,
+    height: 56,
   },
-  dateInput: {
+  dateFieldContent: {
     flex: 1,
-    fontSize: 15,
+    justifyContent: 'center',
+  },
+  dateSubLabel: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  dateValueText: {
+    fontSize: 14.5,
     fontWeight: '500',
   },
+  dateClearBtn: {
+    marginLeft: 4,
+    padding: 2,
+  },
   dateIcon: {
-    marginLeft: 8,
+    marginLeft: 6,
   },
   repeatDaysHeader: {
     flexDirection: 'row',
@@ -992,52 +1056,6 @@ const styles = StyleSheet.create({
   timePickerDoneText: {
     fontSize: 16,
     fontWeight: '700',
-  },
-  customColorModalContainer: {
-    width: '84%',
-    maxWidth: 320,
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    alignItems: 'center',
-    gap: 14,
-    alignSelf: 'center',
-    marginBottom: 'auto',
-    marginTop: 'auto',
-  },
-  customColorTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  customColorInput: {
-    width: '100%',
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  customColorButtonsRow: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: 12,
-  },
-  customColorCancelBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  customColorApplyBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   saveButton: {
     width: '100%',

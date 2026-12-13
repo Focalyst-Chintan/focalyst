@@ -44,7 +44,7 @@ export function corsHeaders(req: NextRequest): Record<string, string> {
   const allowed = originAllowed(req);
   return {
     'Access-Control-Allow-Origin': allowed && origin ? origin : '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
   };
 }

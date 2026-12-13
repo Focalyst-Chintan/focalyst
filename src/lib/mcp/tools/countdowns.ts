@@ -1,9 +1,9 @@
 import 'server-only';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { must, PHONE_NOTE } from '../run';
+import { McpUserError, PHONE_NOTE } from '../run';
 import { daysBetween, todayIn } from '../time';
-import { getCountdownsByUser } from '@/lib/server/azure-db';
+import { getCountdownsByUser, upsertCountdown } from '@/lib/server/azure-db';
 import { READ, dateSchema, defineTool, writeHints } from './shared';
 
 export function registerCountdownTools(server: McpServer, { writes }: { writes: boolean }) {
@@ -17,33 +17,17 @@ export function registerCountdownTools(server: McpServer, { writes }: { writes: 
       inputSchema: z.object({ include_past: z.boolean().default(false) }),
       annotations: READ,
     },
-    async (args, { sb, userId, tz }) => {
+    async (args, { userId, tz }) => {
       const today = todayIn(tz);
-      let rows: { id: string; event_name: string; icon: string | null; target_date: string }[] = [];
-      try {
-        const azCountdowns = await getCountdownsByUser(userId, true);
-        rows = azCountdowns
-          .filter((c) => args.include_past || c.target_date >= today)
-          .map((c) => ({
-            id: c.id,
-            event_name: c.event_name,
-            icon: c.icon,
-            target_date: c.target_date,
-          }));
-      } catch {
-        let q = sb
-          .from('countdowns')
-          .select('id, event_name, icon, target_date')
-          .eq('user_id', userId)
-          .eq('is_active', true);
-        if (!args.include_past) q = q.gte('target_date', today);
-        rows = (must(await q.order('target_date', { ascending: true }).limit(50)) ?? []) as {
-          id: string;
-          event_name: string;
-          icon: string | null;
-          target_date: string;
-        }[];
-      }
+      const azCountdowns = await getCountdownsByUser(userId, true);
+      const rows = azCountdowns
+        .filter((c) => args.include_past || c.target_date >= today)
+        .map((c) => ({
+          id: c.id,
+          event_name: c.event_name,
+          icon: c.icon,
+          target_date: c.target_date,
+        }));
       return {
         countdowns: rows.map((c) => ({
           id: c.id,
@@ -72,16 +56,25 @@ export function registerCountdownTools(server: McpServer, { writes }: { writes: 
       }),
       annotations: writeHints(false),
     },
-    async (args, { sb, callId }) => {
-      const created = must(
-        await sb.rpc('mcp_create_countdown', {
-          p_call_id: callId,
-          p_name: args.name,
-          p_target_date: args.date,
-          p_icon: args.icon || null,
-        })
-      );
-      return { created, note: PHONE_NOTE };
+    async (args, { userId, tz }) => {
+      const today = todayIn(tz);
+      if (args.date < today) {
+        throw new McpUserError('Countdown date must be today or later.');
+      }
+      const active = await getCountdownsByUser(userId, true);
+      if (active.length >= 50) {
+        throw new McpUserError('You have reached the maximum of 50 active countdowns.');
+      }
+      const row = await upsertCountdown(userId, {
+        event_name: args.name,
+        target_date: args.date,
+        icon: args.icon || null,
+        is_active: true,
+      });
+      return {
+        created: { id: row.id, name: row.event_name, date: row.target_date, icon: row.icon },
+        note: PHONE_NOTE,
+      };
     }
   );
 }

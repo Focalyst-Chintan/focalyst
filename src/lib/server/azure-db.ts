@@ -1157,6 +1157,15 @@ export async function deleteUserDataFromAzure(userId: string): Promise<void> {
   }
 }
 
+export class AzureOwnershipError extends Error {
+  readonly status: number;
+  constructor(message = 'Resource not found or access denied', status = 403) {
+    super(message);
+    this.name = 'AzureOwnershipError';
+    this.status = status;
+  }
+}
+
 // ============================================================================
 // Core App Tables: Tasks, Habits, Habit Groups, Reminders, Sessions, Countdowns, Notes, Profile, XP
 // ============================================================================
@@ -1166,40 +1175,39 @@ export interface TaskRecord {
   user_id: string;
   title: string;
   description: string | null;
-  is_completed: boolean;
   due_date: string | null;
   due_time: string | null;
   priority: string;
+  is_flagged: boolean;
+  is_completed: boolean;
+  completed_at: string | null;
+  reminder_time: string | null;
+  tags: string[] | null;
   created_at: string;
   updated_at: string;
-  completed_at: string | null;
-  status: string | null;
   position: number;
-  category: string | null;
-  time_estimate_minutes: number | null;
-  actual_duration_minutes: number | null;
-  streak_count: number;
-  scheduled_date: string | null;
-  recurrence_rule: string | null;
-  is_starred: boolean;
+  start_time: string | null;
+  end_time: string | null;
 }
 
 export interface HabitRecord {
   id: string;
   user_id: string;
   name: string;
+  icon: string | null;
   frequency: string;
   custom_days: number[] | null;
-  target_count: number;
-  is_active: boolean;
-  created_at: string;
+  reminder_time: string | null;
   current_streak: number;
   longest_streak: number;
-  last_completed: string | null;
+  is_active: boolean;
   position: number;
-  time_of_day: string | null;
-  icon: string | null;
-  group_id: string | null;
+  created_at: string;
+  updated_at: string;
+  color: string;
+  start_date: string | null;
+  end_date: string | null;
+  duration_minutes: number;
 }
 
 export interface HabitLogRecord {
@@ -1214,7 +1222,7 @@ export interface HabitGroupRecord {
   id: string;
   name: string;
   invite_code: string;
-  created_by: string;
+  created_by: string | null;
   max_members: number;
   created_at: string;
 }
@@ -1223,38 +1231,47 @@ export interface HabitGroupMemberRecord {
   id: string;
   group_id: string;
   user_id: string;
-  joined_at: string;
-  current_streak: number;
-  longest_streak: number;
   habit_id: string | null;
+  joined_at: string;
 }
 
 export interface ReminderRecord {
   id: string;
   user_id: string;
   title: string;
-  description: string | null;
-  scheduled_at: string;
-  repeat_pattern: string | null;
-  is_completed: boolean;
+  all_day: boolean;
+  start_time: string;
+  end_time: string | null;
+  repeat: string;
   created_at: string;
+  day: string | null;
+  reminder_date: string | null;
+  repeat_mode: string;
+  custom_frequency: string | null;
+  custom_every: number | null;
+  custom_unit: string | null;
+  timezone: string;
+  is_active: boolean;
   updated_at: string;
+  color: string;
+  tag: string;
+  is_completed: boolean;
   is_starred: boolean;
+  description: string | null;
 }
 
 export interface PomodoroSessionRecord {
   id: string;
   user_id: string;
+  task_id: string | null;
   focus_minutes: number;
   break_minutes: number;
+  sets_planned: number;
   sets_completed: number;
-  task_id: string | null;
   was_completed: boolean;
-  started_at: string;
+  started_at: string | null;
   completed_at: string;
-  notes: string | null;
-  source: string;
-  duration_minutes: number | null;
+  created_at: string;
 }
 
 export interface CountdownRecord {
@@ -1263,10 +1280,8 @@ export interface CountdownRecord {
   event_name: string;
   target_date: string;
   icon: string | null;
-  color: string | null;
-  category: string | null;
+  color: string;
   is_active: boolean;
-  notes: string | null;
   created_at: string;
 }
 
@@ -1274,13 +1289,18 @@ export interface NoteRecord {
   id: string;
   user_id: string;
   title: string;
-  content: string;
+  content: string | null;
+  content_text: string | null;
   tags: string[] | null;
-  is_pinned: boolean;
-  is_archived: boolean;
+  is_deleted: boolean;
   created_at: string;
   updated_at: string;
-  color: string | null;
+  is_favourite: boolean;
+  is_favorite: boolean;
+  folder: string | null;
+  note_type: string;
+  transcript: string | null;
+  duration_seconds: number;
   source: string | null;
   type: string | null;
   audio_url: string | null;
@@ -1388,58 +1408,100 @@ export async function upsertTask(
 
     const res = await client.query<TaskRecord>(
       `insert into public.tasks (
-        id, user_id, title, description, is_completed, due_date, due_time,
-        priority, created_at, updated_at, completed_at, status, position,
-        category, time_estimate_minutes, actual_duration_minutes, streak_count,
-        scheduled_date, recurrence_rule, is_starred
+        id, user_id, title, description, due_date, due_time, priority,
+        is_flagged, is_completed, completed_at, reminder_time, tags,
+        created_at, updated_at, position, start_time, end_time
       ) values (
-        $1, $2, $3, $4, $5, $6, $7,
-        coalesce($8, 'medium'), coalesce($9, now()), now(), $10, coalesce($11, 'todo'), coalesce($12, 0),
-        $13, $14, $15, coalesce($16, 0),
-        $17, $18, coalesce($19, false)
+        $1, $2, $3, $4, $5, $6, coalesce($7, 'medium'),
+        coalesce($8, false), $9, $10, $11, $12,
+        coalesce($13, now()), now(), coalesce($14, 0), $15, $16
       )
       on conflict (id) do update set
         title = excluded.title,
         description = excluded.description,
-        is_completed = excluded.is_completed,
         due_date = excluded.due_date,
         due_time = excluded.due_time,
         priority = excluded.priority,
-        updated_at = now(),
+        is_flagged = excluded.is_flagged,
+        is_completed = excluded.is_completed,
         completed_at = excluded.completed_at,
-        status = excluded.status,
+        reminder_time = excluded.reminder_time,
+        tags = excluded.tags,
+        updated_at = now(),
         position = excluded.position,
-        category = excluded.category,
-        time_estimate_minutes = excluded.time_estimate_minutes,
-        actual_duration_minutes = excluded.actual_duration_minutes,
-        streak_count = excluded.streak_count,
-        scheduled_date = excluded.scheduled_date,
-        recurrence_rule = excluded.recurrence_rule,
-        is_starred = excluded.is_starred
+        start_time = excluded.start_time,
+        end_time = excluded.end_time
+      where public.tasks.user_id = excluded.user_id
       returning *`,
       [
         id,
         userId,
         task.title,
         task.description ?? null,
-        isCompleted,
         task.due_date ?? null,
         task.due_time ?? null,
         task.priority ?? 'medium',
-        task.created_at ?? null,
+        task.is_flagged ?? false,
+        isCompleted,
         completedAt,
-        task.status ?? 'todo',
+        task.reminder_time ?? null,
+        task.tags ?? null,
+        task.created_at ?? null,
         task.position ?? 0,
-        task.category ?? null,
-        task.time_estimate_minutes ?? null,
-        task.actual_duration_minutes ?? null,
-        task.streak_count ?? 0,
-        task.scheduled_date ?? null,
-        task.recurrence_rule ?? null,
-        task.is_starred ?? false,
+        task.start_time ?? null,
+        task.end_time ?? null,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Task not found or access denied');
+    }
     return res.rows[0];
+  });
+}
+
+export async function patchTask(
+  userId: string,
+  taskId: string,
+  updates: Partial<TaskRecord>
+): Promise<TaskRecord | null> {
+  const ALLOWED = new Set([
+    'title',
+    'description',
+    'due_date',
+    'due_time',
+    'priority',
+    'is_flagged',
+    'is_completed',
+    'completed_at',
+    'reminder_time',
+    'tags',
+    'position',
+    'start_time',
+    'end_time',
+  ]);
+  return withUserDb(userId, async (client) => {
+    const fields: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    for (const [k, v] of Object.entries(updates)) {
+      if (!ALLOWED.has(k) || v === undefined) continue;
+      fields.push(`${k} = $${idx++}`);
+      values.push(v);
+    }
+    if (fields.length === 0) {
+      const r = await client.query<TaskRecord>('select * from public.tasks where id = $1 and user_id = $2 limit 1', [
+        taskId,
+        userId,
+      ]);
+      return r.rows[0] || null;
+    }
+    fields.push('updated_at = now()');
+    values.push(taskId, userId);
+    const res = await client.query<TaskRecord>(
+      `update public.tasks set ${fields.join(', ')} where id = $${idx} and user_id = $${idx + 1} returning *`,
+      values
+    );
+    return res.rows[0] || null;
   });
 }
 
@@ -1457,13 +1519,12 @@ export async function updateTaskCompletion(
 ): Promise<TaskRecord | null> {
   return withUserDb(userId, async (client) => {
     const completedAt = isCompleted ? new Date().toISOString() : null;
-    const status = isCompleted ? 'done' : 'todo';
     const res = await client.query<TaskRecord>(
       `update public.tasks
-       set is_completed = $1, completed_at = $2, status = $3, updated_at = now()
-       where id = $4 and user_id = $5
+       set is_completed = $1, completed_at = $2, updated_at = now()
+       where id = $3 and user_id = $4
        returning *`,
-      [isCompleted, completedAt, status, taskId, userId]
+      [isCompleted, completedAt, taskId, userId]
     );
     return res.rows[0] || null;
   });
@@ -1494,47 +1555,100 @@ export async function upsertHabit(
     const id = habit.id || crypto.randomUUID();
     const res = await client.query<HabitRecord>(
       `insert into public.habits (
-        id, user_id, name, frequency, custom_days, target_count,
-        is_active, created_at, current_streak, longest_streak,
-        last_completed, position, time_of_day, icon, group_id
+        id, user_id, name, icon, frequency, custom_days, reminder_time,
+        current_streak, longest_streak, is_active, position, created_at,
+        updated_at, color, start_date, end_date, duration_minutes
       ) values (
-        $1, $2, $3, coalesce($4, 'daily'), $5, coalesce($6, 1),
-        coalesce($7, true), coalesce($8, now()), coalesce($9, 0), coalesce($10, 0),
-        $11, coalesce($12, 0), $13, $14, $15
+        $1, $2, $3, $4, coalesce($5, 'daily'), $6, $7,
+        coalesce($8, 0), coalesce($9, 0), coalesce($10, true), coalesce($11, 0), coalesce($12, now()),
+        now(), coalesce($13, '#3B82F6'), $14, $15, coalesce($16, 30)
       )
       on conflict (id) do update set
         name = excluded.name,
+        icon = excluded.icon,
         frequency = excluded.frequency,
         custom_days = excluded.custom_days,
-        target_count = excluded.target_count,
-        is_active = excluded.is_active,
+        reminder_time = excluded.reminder_time,
         current_streak = excluded.current_streak,
         longest_streak = excluded.longest_streak,
-        last_completed = excluded.last_completed,
+        is_active = excluded.is_active,
         position = excluded.position,
-        time_of_day = excluded.time_of_day,
-        icon = excluded.icon,
-        group_id = excluded.group_id
+        updated_at = now(),
+        color = excluded.color,
+        start_date = excluded.start_date,
+        end_date = excluded.end_date,
+        duration_minutes = excluded.duration_minutes
+      where public.habits.user_id = excluded.user_id
       returning *`,
       [
         id,
         userId,
         habit.name,
+        habit.icon ?? null,
         habit.frequency ?? 'daily',
         habit.custom_days ?? null,
-        habit.target_count ?? 1,
-        habit.is_active ?? true,
-        habit.created_at ?? null,
+        habit.reminder_time ?? null,
         habit.current_streak ?? 0,
         habit.longest_streak ?? 0,
-        habit.last_completed ?? null,
+        habit.is_active ?? true,
         habit.position ?? 0,
-        habit.time_of_day ?? null,
-        habit.icon ?? null,
-        habit.group_id ?? null,
+        habit.created_at ?? null,
+        habit.color ?? '#3B82F6',
+        habit.start_date ?? null,
+        habit.end_date ?? null,
+        habit.duration_minutes ?? 30,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Habit not found or access denied');
+    }
     return res.rows[0];
+  });
+}
+
+export async function patchHabit(
+  userId: string,
+  habitId: string,
+  updates: Partial<HabitRecord>
+): Promise<HabitRecord | null> {
+  const ALLOWED = new Set([
+    'name',
+    'icon',
+    'frequency',
+    'custom_days',
+    'reminder_time',
+    'current_streak',
+    'longest_streak',
+    'is_active',
+    'position',
+    'color',
+    'start_date',
+    'end_date',
+    'duration_minutes',
+  ]);
+  return withUserDb(userId, async (client) => {
+    const fields: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    for (const [k, v] of Object.entries(updates)) {
+      if (!ALLOWED.has(k) || v === undefined) continue;
+      fields.push(`${k} = $${idx++}`);
+      values.push(v);
+    }
+    if (fields.length === 0) {
+      const r = await client.query<HabitRecord>('select * from public.habits where id = $1 and user_id = $2 limit 1', [
+        habitId,
+        userId,
+      ]);
+      return r.rows[0] || null;
+    }
+    fields.push('updated_at = now()');
+    values.push(habitId, userId);
+    const res = await client.query<HabitRecord>(
+      `update public.habits set ${fields.join(', ')} where id = $${idx} and user_id = $${idx + 1} returning *`,
+      values
+    );
+    return res.rows[0] || null;
   });
 }
 
@@ -1552,16 +1666,35 @@ export async function logHabit(
   completedDate?: string
 ): Promise<HabitLogRecord> {
   return withUserDb(userId, async (client) => {
+    const owned = await client.query<{ id: string }>(
+      'select id from public.habits where id = $1 and user_id = $2 limit 1',
+      [habitId, userId]
+    );
+    if (!owned.rows[0]) {
+      throw new AzureOwnershipError('Habit not found or access denied');
+    }
+
     const date = completedDate || new Date().toISOString().slice(0, 10);
     const id = crypto.randomUUID();
     const res = await client.query<HabitLogRecord>(
       `insert into public.habit_logs (id, habit_id, user_id, completed_date, created_at)
        values ($1, $2, $3, $4, now())
-       on conflict (id) do update set completed_date = excluded.completed_date
+       on conflict (habit_id, completed_date) do nothing
        returning *`,
       [id, habitId, userId, date]
     );
-    return res.rows[0];
+    if (res.rows[0]) return res.rows[0];
+
+    const existing = await client.query<HabitLogRecord>(
+      `select * from public.habit_logs
+       where habit_id = $1 and user_id = $2 and completed_date = $3
+       limit 1`,
+      [habitId, userId, date]
+    );
+    if (!existing.rows[0]) {
+      throw new AzureOwnershipError('Habit log could not be verified');
+    }
+    return existing.rows[0];
   });
 }
 
@@ -1620,23 +1753,34 @@ export async function getHabitGroupsByUser(userId: string): Promise<any[]> {
   });
 }
 
-export async function getHabitGroupById(groupId: string): Promise<any | null> {
-  const p = getAzurePool();
-  if (!p) return null;
-  const groupRes = await p.query('select * from public.habit_groups where id = $1 limit 1', [groupId]);
-  if (!groupRes.rows[0]) return null;
-  const membersRes = await p.query(
-    `select gm.*, u.full_name, u.avatar_url, u.email
-     from public.habit_group_members gm
-     left join public.users u on gm.user_id = u.id
-     where gm.group_id = $1
-     order by gm.joined_at asc`,
-    [groupId]
-  );
-  return {
-    ...groupRes.rows[0],
-    members: membersRes.rows,
-  };
+export async function getHabitGroupById(groupId: string, requestingUserId: string): Promise<any | null> {
+  return withUserDb(requestingUserId, async (client) => {
+    const accessRes = await client.query(
+      `select 1
+       from public.habit_groups g
+       left join public.habit_group_members gm
+         on gm.group_id = g.id and gm.user_id = $2
+       where g.id = $1 and (g.created_by = $2 or gm.user_id is not null)
+       limit 1`,
+      [groupId, requestingUserId]
+    );
+    if (!accessRes.rows[0]) return null;
+
+    const groupRes = await client.query('select * from public.habit_groups where id = $1 limit 1', [groupId]);
+    if (!groupRes.rows[0]) return null;
+    const membersRes = await client.query(
+      `select gm.id, gm.group_id, gm.user_id, gm.habit_id, gm.joined_at, u.full_name, u.avatar_url
+       from public.habit_group_members gm
+       left join public.users u on gm.user_id = u.id
+       where gm.group_id = $1
+       order by gm.joined_at asc`,
+      [groupId]
+    );
+    return {
+      ...groupRes.rows[0],
+      members: membersRes.rows,
+    };
+  });
 }
 
 export async function createHabitGroup(
@@ -1708,27 +1852,30 @@ export async function leaveHabitGroup(userId: string, groupId: string): Promise<
 
 export async function getRemindersByUser(
   userId: string,
-  options: { isCompleted?: boolean; fromDate?: string; toDate?: string; limit?: number } = {}
+  options: { isCompleted?: boolean; fromDate?: string; toDate?: string; includeInactive?: boolean; limit?: number } = {}
 ): Promise<ReminderRecord[]> {
   return withUserDb(userId, async (client) => {
     let sql = 'select * from public.reminders where user_id = $1';
     const params: any[] = [userId];
     let idx = 2;
 
+    if (!options.includeInactive) {
+      sql += ' and coalesce(is_active, true) = true';
+    }
     if (options.isCompleted !== undefined) {
-      sql += ` and is_completed = $${idx++}`;
+      sql += ` and coalesce(is_completed, false) = $${idx++}`;
       params.push(options.isCompleted);
     }
     if (options.fromDate) {
-      sql += ` and scheduled_at >= $${idx++}`;
+      sql += ` and coalesce(reminder_date, nullif(day, '')::date) >= $${idx++}::date`;
       params.push(options.fromDate);
     }
     if (options.toDate) {
-      sql += ` and scheduled_at <= $${idx++}`;
+      sql += ` and coalesce(reminder_date, nullif(day, '')::date) <= $${idx++}::date`;
       params.push(options.toDate);
     }
 
-    sql += ' order by scheduled_at asc';
+    sql += " order by coalesce(day, to_char(reminder_date, 'YYYY-MM-DD')) asc nulls last, start_time asc nulls last";
     if (options.limit) {
       sql += ` limit $${idx++}`;
       params.push(options.limit);
@@ -1745,36 +1892,133 @@ export async function upsertReminder(
 ): Promise<ReminderRecord> {
   return withUserDb(userId, async (client) => {
     const id = reminder.id || crypto.randomUUID();
+    const dayStr = reminder.day ?? (reminder.reminder_date ? String(reminder.reminder_date).slice(0, 10) : null);
+    const reminderDate = reminder.reminder_date ?? dayStr;
+    const repeatVal = reminder.repeat ?? reminder.repeat_mode ?? 'Never';
+    const repeatModeVal = reminder.repeat_mode ?? repeatVal;
+    const customFreq = reminder.custom_frequency ?? reminder.custom_unit ?? null;
+    const customUnit = reminder.custom_unit ?? reminder.custom_frequency ?? null;
+
     const res = await client.query<ReminderRecord>(
       `insert into public.reminders (
-        id, user_id, title, description, scheduled_at, repeat_pattern,
-        is_completed, created_at, updated_at, is_starred
+        id, user_id, title, all_day, start_time, end_time, repeat,
+        created_at, day, reminder_date, repeat_mode, custom_frequency,
+        custom_every, custom_unit, timezone, is_active, updated_at,
+        color, tag, is_completed, is_starred, description
       ) values (
-        $1, $2, $3, $4, coalesce($5, now()), $6,
-        coalesce($7, false), coalesce($8, now()), now(), coalesce($9, false)
+        $1, $2, $3, coalesce($4, false), coalesce($5, '08:00 AM'), $6, coalesce($7, 'Never'),
+        coalesce($8, now()), $9, $10::date, coalesce($11, 'Never'), $12,
+        $13, $14, coalesce($15, 'Asia/Kolkata'), coalesce($16, true), now(),
+        coalesce($17, '#2B6BFF'), coalesce($18, 'Personal'), coalesce($19, false), coalesce($20, false), $21
       )
       on conflict (id) do update set
         title = excluded.title,
-        description = excluded.description,
-        scheduled_at = excluded.scheduled_at,
-        repeat_pattern = excluded.repeat_pattern,
-        is_completed = excluded.is_completed,
+        all_day = excluded.all_day,
+        start_time = excluded.start_time,
+        end_time = excluded.end_time,
+        repeat = excluded.repeat,
+        day = excluded.day,
+        reminder_date = excluded.reminder_date,
+        repeat_mode = excluded.repeat_mode,
+        custom_frequency = excluded.custom_frequency,
+        custom_every = excluded.custom_every,
+        custom_unit = excluded.custom_unit,
+        timezone = excluded.timezone,
+        is_active = excluded.is_active,
         updated_at = now(),
-        is_starred = excluded.is_starred
+        color = excluded.color,
+        tag = excluded.tag,
+        is_completed = excluded.is_completed,
+        is_starred = excluded.is_starred,
+        description = excluded.description
+      where public.reminders.user_id = excluded.user_id
       returning *`,
       [
         id,
         userId,
         reminder.title,
-        reminder.description ?? null,
-        reminder.scheduled_at ?? null,
-        reminder.repeat_pattern ?? null,
-        reminder.is_completed ?? false,
+        reminder.all_day ?? false,
+        reminder.start_time ?? '08:00 AM',
+        reminder.end_time ?? null,
+        repeatVal,
         reminder.created_at ?? null,
+        dayStr,
+        reminderDate,
+        repeatModeVal,
+        customFreq,
+        reminder.custom_every ?? null,
+        customUnit,
+        reminder.timezone ?? 'Asia/Kolkata',
+        reminder.is_active ?? true,
+        reminder.color ?? '#2B6BFF',
+        reminder.tag ?? 'Personal',
+        reminder.is_completed ?? false,
         reminder.is_starred ?? false,
+        reminder.description ?? null,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Reminder not found or access denied');
+    }
     return res.rows[0];
+  });
+}
+
+export async function patchReminder(
+  userId: string,
+  reminderId: string,
+  updates: Partial<ReminderRecord>
+): Promise<ReminderRecord | null> {
+  const ALLOWED = new Set([
+    'title',
+    'all_day',
+    'start_time',
+    'end_time',
+    'repeat',
+    'day',
+    'reminder_date',
+    'repeat_mode',
+    'custom_frequency',
+    'custom_every',
+    'custom_unit',
+    'timezone',
+    'is_active',
+    'color',
+    'tag',
+    'is_completed',
+    'is_starred',
+    'description',
+  ]);
+  return withUserDb(userId, async (client) => {
+    const normalized: Record<string, any> = { ...updates };
+    if (normalized.day !== undefined && normalized.reminder_date === undefined) {
+      normalized.reminder_date = normalized.day;
+    }
+    if (normalized.repeat !== undefined && normalized.repeat_mode === undefined) {
+      normalized.repeat_mode = normalized.repeat;
+    }
+    const fields: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    for (const [k, v] of Object.entries(normalized)) {
+      if (!ALLOWED.has(k) || v === undefined) continue;
+      fields.push(k === 'reminder_date' ? `${k} = $${idx++}::date` : `${k} = $${idx++}`);
+      values.push(v);
+    }
+    if (fields.length === 0) {
+      const r = await client.query<ReminderRecord>(
+        'select * from public.reminders where id = $1 and user_id = $2 limit 1',
+        [reminderId, userId]
+      );
+      return r.rows[0] || null;
+    }
+    fields.push('updated_at = now()');
+    values.push(reminderId, userId);
+    const res = await client.query<ReminderRecord>(
+      `update public.reminders set ${fields.join(', ')} where id = $${idx} and user_id = $${idx + 1} returning *`,
+      values
+    );
+    return res.rows[0] || null;
   });
 }
 
@@ -1825,47 +2069,45 @@ export async function insertPomodoroSession(
   return withUserDb(userId, async (client) => {
     const id = session.id || crypto.randomUUID();
     const focusMins = session.focus_minutes ?? session.duration_minutes ?? 25;
-    const durationMins = session.duration_minutes ?? focusMins;
     const startedAt = session.started_at || new Date().toISOString();
     const completedAt = session.completed_at || new Date().toISOString();
 
     const res = await client.query<PomodoroSessionRecord>(
       `insert into public.pomodoro_sessions (
-        id, user_id, focus_minutes, break_minutes, sets_completed,
-        task_id, was_completed, started_at, completed_at, notes,
-        source, duration_minutes
+        id, user_id, task_id, focus_minutes, break_minutes,
+        sets_planned, sets_completed, was_completed, started_at, completed_at, created_at
       ) values (
-        $1, $2, $3, coalesce($4, 0), coalesce($5, 1),
-        $6, coalesce($7, true), $8, $9, $10,
-        coalesce($11, 'web'), $12
+        $1, $2, $3, $4, coalesce($5, 5),
+        coalesce($6, 4), coalesce($7, 1), coalesce($8, true), $9, $10, coalesce($11, now())
       )
       on conflict (id) do update set
+        task_id = excluded.task_id,
         focus_minutes = excluded.focus_minutes,
         break_minutes = excluded.break_minutes,
+        sets_planned = excluded.sets_planned,
         sets_completed = excluded.sets_completed,
-        task_id = excluded.task_id,
         was_completed = excluded.was_completed,
         started_at = excluded.started_at,
-        completed_at = excluded.completed_at,
-        notes = excluded.notes,
-        source = excluded.source,
-        duration_minutes = excluded.duration_minutes
+        completed_at = excluded.completed_at
+      where public.pomodoro_sessions.user_id = excluded.user_id
       returning *`,
       [
         id,
         userId,
-        focusMins,
-        session.break_minutes ?? 0,
-        session.sets_completed ?? 1,
         session.task_id ?? null,
+        focusMins,
+        session.break_minutes ?? 5,
+        session.sets_planned ?? 4,
+        session.sets_completed ?? 1,
         session.was_completed ?? true,
         startedAt,
         completedAt,
-        session.notes ?? null,
-        session.source ?? 'web',
-        durationMins,
+        session.created_at ?? null,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Session not found or access denied');
+    }
     return res.rows[0];
   });
 }
@@ -1899,19 +2141,18 @@ export async function upsertCountdown(
     const res = await client.query<CountdownRecord>(
       `insert into public.countdowns (
         id, user_id, event_name, target_date, icon,
-        color, category, is_active, notes, created_at
+        color, is_active, created_at
       ) values (
         $1, $2, $3, $4, $5,
-        $6, $7, coalesce($8, true), $9, coalesce($10, now())
+        coalesce($6, '#FF751F'), coalesce($7, true), coalesce($8, now())
       )
       on conflict (id) do update set
         event_name = excluded.event_name,
         target_date = excluded.target_date,
         icon = excluded.icon,
         color = excluded.color,
-        category = excluded.category,
-        is_active = excluded.is_active,
-        notes = excluded.notes
+        is_active = excluded.is_active
+      where public.countdowns.user_id = excluded.user_id
       returning *`,
       [
         id,
@@ -1919,13 +2160,14 @@ export async function upsertCountdown(
         countdown.event_name,
         countdown.target_date,
         countdown.icon ?? null,
-        countdown.color ?? null,
-        countdown.category ?? null,
+        countdown.color ?? '#FF751F',
         countdown.is_active ?? true,
-        countdown.notes ?? null,
         countdown.created_at ?? null,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Countdown not found or access denied');
+    }
     return res.rows[0];
   });
 }
@@ -1943,28 +2185,33 @@ export async function deleteCountdown(userId: string, countdownId: string): Prom
 
 export async function getNotesByUser(
   userId: string,
-  options: { isPinned?: boolean; isArchived?: boolean; search?: string; limit?: number } = {}
+  options: { isFavourite?: boolean; noteType?: string; folder?: string; search?: string; limit?: number } = {}
 ): Promise<NoteRecord[]> {
   return withUserDb(userId, async (client) => {
-    let sql = 'select * from public.notes where user_id = $1';
+    let sql = 'select * from public.notes where user_id = $1 and coalesce(is_deleted, false) = false';
     const params: any[] = [userId];
     let idx = 2;
 
-    if (options.isPinned !== undefined) {
-      sql += ` and is_pinned = $${idx++}`;
-      params.push(options.isPinned);
+    if (options.isFavourite !== undefined) {
+      sql += ` and (coalesce(is_favourite, false) = $${idx} or coalesce(is_favorite, false) = $${idx})`;
+      params.push(options.isFavourite);
+      idx++;
     }
-    if (options.isArchived !== undefined) {
-      sql += ` and is_archived = $${idx++}`;
-      params.push(options.isArchived);
+    if (options.noteType) {
+      sql += ` and note_type = $${idx++}`;
+      params.push(options.noteType);
+    }
+    if (options.folder) {
+      sql += ` and folder = $${idx++}`;
+      params.push(options.folder);
     }
     if (options.search) {
-      sql += ` and (title ilike $${idx} or content ilike $${idx})`;
+      sql += ` and (title ilike $${idx} or content ilike $${idx} or content_text ilike $${idx} or transcript ilike $${idx})`;
       params.push(`%${options.search}%`);
       idx++;
     }
 
-    sql += ' order by is_pinned desc, updated_at desc';
+    sql += ' order by coalesce(is_favourite, false) desc, updated_at desc';
     if (options.limit) {
       sql += ` limit $${idx++}`;
       params.push(options.limit);
@@ -1978,7 +2225,7 @@ export async function getNotesByUser(
 export async function getNoteById(userId: string, noteId: string): Promise<NoteRecord | null> {
   return withUserDb(userId, async (client) => {
     const res = await client.query<NoteRecord>(
-      'select * from public.notes where id = $1 and user_id = $2 limit 1',
+      'select * from public.notes where id = $1 and user_id = $2 and coalesce(is_deleted, false) = false limit 1',
       [noteId, userId]
     );
     return res.rows[0] || null;
@@ -1991,41 +2238,57 @@ export async function upsertNote(
 ): Promise<NoteRecord> {
   return withUserDb(userId, async (client) => {
     const id = note.id || crypto.randomUUID();
+    const fav = note.is_favourite ?? note.is_favorite ?? false;
     const res = await client.query<NoteRecord>(
       `insert into public.notes (
-        id, user_id, title, content, tags, is_pinned,
-        is_archived, created_at, updated_at, color, source, type, audio_url
+        id, user_id, title, content, content_text, tags, is_deleted,
+        created_at, updated_at, is_favourite, is_favorite, folder,
+        note_type, transcript, duration_seconds, source, type, audio_url
       ) values (
-        $1, $2, $3, coalesce($4, ''), $5, coalesce($6, false),
-        coalesce($7, false), coalesce($8, now()), now(), $9, coalesce($10, 'native_ios'), coalesce($11, 'note'), $12
+        $1, $2, $3, $4, $5, $6, coalesce($7, false),
+        coalesce($8, now()), now(), $9, $9, $10,
+        coalesce($11, 'text'), $12, coalesce($13, 0), coalesce($14, 'web'), coalesce($15, 'note'), $16
       )
       on conflict (id) do update set
         title = excluded.title,
         content = excluded.content,
+        content_text = excluded.content_text,
         tags = excluded.tags,
-        is_pinned = excluded.is_pinned,
-        is_archived = excluded.is_archived,
+        is_deleted = excluded.is_deleted,
         updated_at = now(),
-        color = excluded.color,
+        is_favourite = excluded.is_favourite,
+        is_favorite = excluded.is_favorite,
+        folder = excluded.folder,
+        note_type = excluded.note_type,
+        transcript = excluded.transcript,
+        duration_seconds = excluded.duration_seconds,
         source = excluded.source,
         type = excluded.type,
         audio_url = excluded.audio_url
+      where public.notes.user_id = excluded.user_id
       returning *`,
       [
         id,
         userId,
         note.title,
-        note.content ?? '',
+        note.content ?? null,
+        note.content_text ?? null,
         note.tags ?? null,
-        note.is_pinned ?? false,
-        note.is_archived ?? false,
+        note.is_deleted ?? false,
         note.created_at ?? null,
-        note.color ?? null,
-        note.source ?? 'native_ios',
+        fav,
+        note.folder ?? null,
+        note.note_type ?? 'text',
+        note.transcript ?? null,
+        note.duration_seconds ?? 0,
+        note.source ?? 'web',
         note.type ?? 'note',
         note.audio_url ?? null,
       ]
     );
+    if (!res.rows[0]) {
+      throw new AzureOwnershipError('Note not found or access denied');
+    }
     return res.rows[0];
   });
 }
@@ -2048,6 +2311,18 @@ export async function getUserProfile(userId: string): Promise<UserProfileRecord 
   return res.rows[0] || null;
 }
 
+const ALLOWED_PROFILE_FIELDS = new Set<keyof UserProfileRecord>([
+  'full_name',
+  'avatar_url',
+  'profile_type',
+  'onboarding_done',
+  'expo_push_token',
+  'task_reminders_enabled',
+  'habit_reminders_enabled',
+  'pomodoro_alerts_enabled',
+  'timezone',
+]);
+
 export async function updateUserProfile(
   userId: string,
   updates: Partial<UserProfileRecord>
@@ -2058,7 +2333,7 @@ export async function updateUserProfile(
     let idx = 1;
 
     for (const [key, val] of Object.entries(updates)) {
-      if (key === 'id') continue;
+      if (!ALLOWED_PROFILE_FIELDS.has(key as keyof UserProfileRecord)) continue;
       fields.push(`${key} = $${idx++}`);
       values.push(val);
     }
@@ -2075,6 +2350,36 @@ export async function updateUserProfile(
     const res = await client.query<UserProfileRecord>(sql, values);
     return res.rows[0] || null;
   });
+}
+
+/** Server-only billing sync: mirrors verified subscription/plan state from billing webhooks into Azure users. */
+export async function syncUserBillingToAzure(
+  userId: string,
+  billing: {
+    plan: string;
+    plan_expires_at?: string | null;
+    billing_provider?: string | null;
+    polar_customer_id?: string | null;
+  }
+): Promise<void> {
+  const p = getAzurePool();
+  if (!p) return;
+  await p.query(
+    `update public.users
+     set plan = $1,
+         plan_expires_at = $2,
+         billing_provider = coalesce($3, billing_provider),
+         polar_customer_id = coalesce($4, polar_customer_id),
+         updated_at = now()
+     where id = $5`,
+    [
+      billing.plan,
+      billing.plan_expires_at ?? null,
+      billing.billing_provider ?? null,
+      billing.polar_customer_id ?? null,
+      userId,
+    ]
+  );
 }
 
 export async function awardUserXp(

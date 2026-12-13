@@ -33,7 +33,7 @@ export async function GET(
   }
 
   try {
-    const group = await getHabitGroupById(id);
+    const group = await getHabitGroupById(id, auth.user.id);
     if (!group) {
       return NextResponse.json({ error: 'Habit group not found' }, { status: 404, headers: cors });
     }

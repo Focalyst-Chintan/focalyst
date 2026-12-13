@@ -2,8 +2,10 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import {
+  AzureOwnershipError,
   getTasksByUser,
   upsertTask,
+  patchTask,
   deleteTask,
   updateTaskCompletion,
 } from '@/lib/server/azure-db';
@@ -74,6 +76,9 @@ export async function POST(req: NextRequest) {
     const task = await upsertTask(auth.user.id, body);
     return NextResponse.json({ task }, { status: 200, headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[tasks:post]', err?.message || err);
     return NextResponse.json({ error: 'Failed to save task' }, { status: 500, headers: cors });
   }
@@ -99,12 +104,21 @@ export async function PATCH(req: NextRequest) {
 
     if (is_completed !== undefined && Object.keys(rest).length === 0) {
       const task = await updateTaskCompletion(auth.user.id, id, Boolean(is_completed));
+      if (!task) {
+        return NextResponse.json({ error: 'Task not found' }, { status: 404, headers: cors });
+      }
       return NextResponse.json({ task }, { headers: cors });
     }
 
-    const task = await upsertTask(auth.user.id, { id, is_completed, ...rest });
+    const task = await patchTask(auth.user.id, id, { ...(is_completed !== undefined ? { is_completed: Boolean(is_completed) } : {}), ...rest });
+    if (!task) {
+      return NextResponse.json({ error: 'Task not found' }, { status: 404, headers: cors });
+    }
     return NextResponse.json({ task }, { headers: cors });
   } catch (err: any) {
+    if (err instanceof AzureOwnershipError) {
+      return NextResponse.json({ error: err.message }, { status: err.status, headers: cors });
+    }
     console.error('[tasks:patch]', err?.message || err);
     return NextResponse.json({ error: 'Failed to update task' }, { status: 500, headers: cors });
   }

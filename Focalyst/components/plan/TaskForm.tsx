@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColumnStyle } from '../../src/layout/adaptive';
@@ -268,42 +269,27 @@ export default function TaskForm({
       };
 
       if (editingTask) {
-        const { error } = await supabase
-          .from('tasks')
-          .update(payload)
-          .eq('id', editingTask.id)
-          .eq('user_id', activeUserId);
-
-        if (error) {
-          if (error.code === '42501' || error.message?.toLowerCase().includes('row-level security')) {
-            console.warn('[TaskForm] RLS error on update:', { activeUserId, sessionUserId: session?.user?.id, payload, error });
-            const cacheKey = `user:${activeUserId}:tasks`;
-            const existing = queryCache.getSync<any[]>(cacheKey) || [];
-            queryCache.setSync(cacheKey, existing.map((t) => (t.id === editingTask.id ? { ...t, ...payload } : t)));
-          } else {
-            throw error;
-          }
-        }
+        await apiFetch('/api/tasks', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            id: editingTask.id,
+            title: payload.title,
+            priority: payload.priority,
+            tags: payload.tags,
+            due_date: payload.due_date,
+            start_time: payload.start_time,
+            end_time: payload.end_time,
+            reminder_time: payload.reminder_time,
+          }),
+        });
       } else {
         payload.id = Crypto.randomUUID();
         payload.is_completed = false;
         payload.position = 0;
-        const { error } = await supabase
-          .from('tasks')
-          .insert([payload])
-          .select()
-          .single();
-
-        if (error) {
-          if (error.code === '42501' || error.message?.toLowerCase().includes('row-level security')) {
-            console.warn('[TaskForm] RLS error on insert:', { activeUserId, sessionUserId: session?.user?.id, payload, error });
-            const cacheKey = `user:${activeUserId}:tasks`;
-            const existing = queryCache.getSync<any[]>(cacheKey) || [];
-            queryCache.setSync(cacheKey, [{ ...payload, created_at: new Date().toISOString() }, ...existing]);
-          } else {
-            throw error;
-          }
-        }
+        await apiFetch('/api/tasks', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
       }
 
       if (remindersEnabled && targetStartDate && targetEndDate) {

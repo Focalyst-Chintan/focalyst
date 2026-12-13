@@ -1,5 +1,6 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase-admin';
+import { syncUserBillingToAzure } from '@/lib/server/azure-db';
 import { planForProduct, PLAN_VALUE, FREE_VALUE, PlanKey } from '@/lib/billing/plans';
 import { rcGrant, rcRevoke } from '@/lib/billing/revenuecat';
 
@@ -85,6 +86,17 @@ export async function applyGrantedPurchase({
   if (userErr) {
     console.error('[polar] error updating users table:', userErr);
     throw userErr;
+  }
+
+  try {
+    await syncUserBillingToAzure(userId, {
+      plan,
+      plan_expires_at: expiresAt,
+      billing_provider: 'polar',
+      polar_customer_id: customerId,
+    });
+  } catch (azErr: any) {
+    console.warn('[polar] azure users mirror warning:', azErr?.message || azErr);
   }
 
   // Unlock promotional entitlement in RevenueCat if configured

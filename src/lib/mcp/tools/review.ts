@@ -1,7 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { must } from '../run';
 import { addDays, daysBetween, localDate, todayIn, utcRange, weekdayIndex } from '../time';
 import {
   READ,
@@ -11,9 +10,8 @@ import {
   loadBlockingStats,
   loadHabitLogs,
   loadSessions,
-  mustCount,
 } from './shared';
-import { getTasksByUser, getNotesByUser } from '@/lib/server/azure-db';
+import { getTasksByUser, getNotesByUser, getReportsByUser } from '@/lib/server/azure-db';
 
 export function registerReviewTools(server: McpServer) {
   defineTool(
@@ -34,78 +32,31 @@ export function registerReviewTools(server: McpServer) {
       const lastCounted = weekEnd < today ? weekEnd : today;
       const range = utcRange(weekStart, weekEnd, tz);
 
-      let doneCount = 0;
-      let doneTitles: { title: string }[] = [];
-      let notesCount = 0;
-      let voiceCount = 0;
-
-      try {
-        const [azTasks, azNotes] = await Promise.all([
-          getTasksByUser(userId, { isCompleted: true }),
-          getNotesByUser(userId),
-        ]);
-        const completedThisWeek = azTasks.filter(
-          (t) => t.completed_at && t.completed_at >= range.gte && t.completed_at < range.lt
-        );
-        doneCount = completedThisWeek.length;
-        doneTitles = completedThisWeek.slice(0, 15).map((t) => ({ title: t.title }));
-
-        const createdNotes = azNotes.filter(
-          (n) => n.created_at >= range.gte && n.created_at < range.lt
-        );
-        notesCount = createdNotes.length;
-        voiceCount = createdNotes.filter((n) => n.type === 'voice').length;
-      } catch {
-        const notDeleted = () =>
-          sb
-            .from('notes')
-            .select('id', { count: 'exact', head: true })
-            .eq('user_id', userId)
-            .not('is_deleted', 'is', true)
-            .gte('created_at', range.gte)
-            .lt('created_at', range.lt);
-
-        const [dcRes, dtRes, ncRes, vcRes] = await Promise.all([
-          sb
-            .from('tasks')
-            .select('id', { count: 'exact', head: true })
-            .eq('user_id', userId)
-            .eq('is_completed', true)
-            .gte('completed_at', range.gte)
-            .lt('completed_at', range.lt),
-          sb
-            .from('tasks')
-            .select('title')
-            .eq('user_id', userId)
-            .eq('is_completed', true)
-            .gte('completed_at', range.gte)
-            .lt('completed_at', range.lt)
-            .order('completed_at', { ascending: false })
-            .limit(15),
-          notDeleted(),
-          notDeleted().eq('note_type', 'voice'),
-        ]);
-        doneCount = mustCount(dcRes);
-        doneTitles = dtRes.data || [];
-        notesCount = mustCount(ncRes);
-        voiceCount = mustCount(vcRes);
-      }
-
-      const [sessions, habits, logs, report, blocking] = await Promise.all([
+      const [azTasks, azNotes, sessions, habits, logs, reports, blocking] = await Promise.all([
+        getTasksByUser(userId, { isCompleted: true }),
+        getNotesByUser(userId),
         loadSessions(sb, userId, range),
         loadActiveHabits(sb, userId),
         loadHabitLogs(sb, userId, weekStart),
-        sb
-          .from('reports')
-          .select('score, week_summary_text')
-          .eq('user_id', userId)
-          .gte('start_date', `${addDays(weekStart, -1)}T00:00:00Z`)
-          .lte('start_date', `${addDays(weekStart, 1)}T23:59:59Z`)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+        getReportsByUser(userId, 10),
         loadBlockingStats(sb, userId, range),
       ]);
+
+      const completedThisWeek = azTasks.filter(
+        (t) => t.completed_at && t.completed_at >= range.gte && t.completed_at < range.lt
+      );
+      const doneCount = completedThisWeek.length;
+      const doneTitles = completedThisWeek.slice(0, 15).map((t) => ({ title: t.title }));
+
+      const createdNotes = azNotes.filter(
+        (n) => n.created_at >= range.gte && n.created_at < range.lt
+      );
+      const notesCount = createdNotes.length;
+      const voiceCount = createdNotes.filter((n) => (n.note_type || n.type) === 'voice').length;
+
+      const minStart = `${addDays(weekStart, -1)}T00:00:00Z`;
+      const maxStart = `${addDays(weekStart, 1)}T23:59:59Z`;
+      const savedRow = reports.find((r) => r.start_date >= minStart && r.start_date <= maxStart) ?? null;
 
       const byDay = new Map<string, number>();
       for (let i = 0; i < 7; i++) byDay.set(addDays(weekStart, i), 0);
@@ -116,7 +67,7 @@ export function registerReviewTools(server: McpServer) {
         if (byDay.has(day)) byDay.set(day, byDay.get(day)! + (s.focus_minutes || 0));
       }
 
-      const saved = must(report) as { score: number; week_summary_text: string } | null;
+      const saved = savedRow ? { score: savedRow.score, week_summary_text: savedRow.week_summary_text } : null;
 
       return {
         week_start: weekStart,

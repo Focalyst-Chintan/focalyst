@@ -2,10 +2,11 @@ import 'server-only';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { normalizeReminderRows, type ReminderRow } from '@/lib/utils/reminders';
-import { McpUserError, must, PHONE_NOTE } from '../run';
+import { getRemindersByUser, upsertReminder } from '@/lib/server/azure-db';
+import { McpUserError, PHONE_NOTE } from '../run';
 import { addDays, daysBetween, todayIn } from '../time';
 import { clip } from '../text';
-import { READ, dateSchema, defineTool, fetchPaged, writeHints } from './shared';
+import { READ, dateSchema, defineTool, writeHints } from './shared';
 
 const MAX_RANGE_DAYS = 90;
 
@@ -126,7 +127,7 @@ export function registerCalendarTools(server: McpServer, { writes }: { writes: b
       }),
       annotations: READ,
     },
-    async (args, { sb, userId, tz }) => {
+    async (args, { userId, tz }) => {
       const today = todayIn(tz);
       const from = args.from ?? today;
       const to = args.to ?? addDays(from, 7);
@@ -139,18 +140,7 @@ export function registerCalendarTools(server: McpServer, { writes }: { writes: b
         throw new McpUserError(`Choose a date range of ${MAX_RANGE_DAYS} days or less.`);
       }
 
-      // RLS-scoped query via the user's own Supabase OAuth client (never service-role or azure-db).
-      const rawRows = await fetchPaged<Record<string, unknown>>((rangeFrom, rangeTo) =>
-        sb
-          .from('reminders')
-          .select('*')
-          .eq('user_id', userId)
-          .neq('is_active', false)
-          .lte('day', to)
-          .order('day', { ascending: true })
-          .order('id', { ascending: true })
-          .range(rangeFrom, rangeTo)
-      );
+      const rawRows = await getRemindersByUser(userId, { toDate: to });
 
       const normalized = normalizeReminderRows(rawRows);
 
@@ -286,7 +276,11 @@ export function registerCalendarTools(server: McpServer, { writes }: { writes: b
       }),
       annotations: writeHints(false),
     },
-    async (args, { sb, callId }) => {
+    async (args, { userId, tz }) => {
+      const today = todayIn(tz);
+      if (args.date < addDays(today, -365) || args.date > addDays(today, 3650)) {
+        throw new McpUserError('Date must be within 1 year in the past to 10 years ahead.');
+      }
       if (args.repeat === 'Custom' && (args.custom_every === undefined || args.custom_unit === undefined)) {
         throw new McpUserError('Custom repeat requires both custom_every and custom_unit.');
       }
@@ -302,23 +296,45 @@ export function registerCalendarTools(server: McpServer, { writes }: { writes: b
         }
       }
 
-      const created = must(
-        await sb.rpc('mcp_create_calendar_event', {
-          p_call_id: callId,
-          p_title: args.title,
-          p_day: args.date,
-          p_all_day: args.all_day,
-          p_start_time: resolvedStart,
-          p_end_time: resolvedEnd,
-          p_repeat: args.repeat,
-          p_custom_every: args.repeat === 'Custom' ? (args.custom_every ?? null) : null,
-          p_custom_unit: args.repeat === 'Custom' ? (args.custom_unit ?? null) : null,
-          p_description: args.description?.trim() || null,
-          p_tag: args.tag,
-          p_color: TAG_COLORS[args.tag],
-          p_is_starred: args.is_starred,
-        })
-      );
+      const customEvery = args.repeat === 'Custom' ? (args.custom_every ?? null) : null;
+      const customUnit = args.repeat === 'Custom' ? (args.custom_unit ?? null) : null;
+
+      const row = await upsertReminder(userId, {
+        title: args.title,
+        day: args.date,
+        reminder_date: args.date,
+        all_day: args.all_day,
+        start_time: resolvedStart,
+        end_time: resolvedEnd,
+        repeat: args.repeat,
+        repeat_mode: args.repeat,
+        custom_every: customEvery,
+        custom_unit: customUnit,
+        custom_frequency: customUnit,
+        timezone: tz,
+        is_active: true,
+        description: args.description?.trim() || null,
+        tag: args.tag,
+        color: TAG_COLORS[args.tag],
+        is_starred: args.is_starred,
+        is_completed: false,
+      });
+
+      const created = {
+        id: row.id,
+        title: row.title,
+        date: row.day ?? args.date,
+        all_day: row.all_day,
+        start_time: row.all_day ? null : row.start_time,
+        end_time: row.all_day ? null : row.end_time,
+        repeat: row.repeat,
+        custom_every: row.custom_every,
+        custom_unit: row.custom_unit,
+        description: row.description,
+        tag: row.tag,
+        color: row.color,
+        is_starred: row.is_starred,
+      };
 
       return { created, note: PHONE_NOTE };
     }

@@ -18,7 +18,7 @@ import { IconButton } from '@/components/desktop/ui/IconButton';
 import { Checkbox } from '@/components/desktop/ui/Checkbox';
 import { Popover } from '@/components/desktop/ui/Popover';
 import { localDateStr, parseYMDToLocalNoon, addDaysYMD } from '@/lib/utils/date';
-import { createClient } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { onDataChanged, emitDataChanged } from '@/lib/events';
 import { useData } from '@/lib/data/useData';
@@ -114,7 +114,6 @@ export function CalendarDesktopView() {
     useDesktopShell();
   const create = useCreate();
   const { user } = useAuth();
-  const supabase = createClient();
 
   const [allDbReminders, setAllDbReminders] = useState<any[]>([]);
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
@@ -153,15 +152,13 @@ export function CalendarDesktopView() {
   // whole query.
   const remindersFetcher = async () => {
     if (!user) return [];
-    const { data, error } = await supabase
-      .from('reminders')
-      .select('*')
-      .eq('user_id', user.id);
-    if (error) {
+    try {
+      const { reminders: data } = await apiFetch<{ reminders: any[] }>('/api/reminders');
+      return normalizeReminderRows(data);
+    } catch (error: any) {
       logReminderQueryError(error);
       throw error;
     }
-    return normalizeReminderRows(data);
   };
 
   const remindersKey = user ? `reminders:${user.id}` : null;
@@ -309,8 +306,10 @@ export function CalendarDesktopView() {
         await mutate<any[]>(
           key,
           async (current = []) => {
-            const { error } = await supabase.from('reminders').update({ is_completed: nextVal }).eq('id', rem.id);
-            if (error) throw error;
+            await apiFetch('/api/reminders', {
+              method: 'PATCH',
+              body: JSON.stringify({ id: rem.id, is_completed: nextVal }),
+            });
             return applyToggle(current);
           },
           {
@@ -333,7 +332,10 @@ export function CalendarDesktopView() {
       prev.map((r) => (r.id === rem.id ? { ...r, is_starred: nextVal } : r))
     );
     try {
-      await supabase.from('reminders').update({ is_starred: nextVal }).eq('id', rem.id);
+      await apiFetch('/api/reminders', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: rem.id, is_starred: nextVal }),
+      });
       emitDataChanged('reminder');
     } catch (e) {
       console.warn('Error updating star:', e);
