@@ -1,4 +1,5 @@
 import { supabase } from '../utils/supabase';
+import { apiFetch } from './apiClient';
 import { LEVEL_BENCHMARKS } from '../utils/xpService';
 import { calculateProductivityScore } from '../utils/analytics';
 import { queryCache } from '../utils/queryCache';
@@ -279,12 +280,9 @@ export async function fetchAuthorizedUserContext(userId: string): Promise<Author
 
     // 10. Countdowns
     withTimeout(
-      supabase
-        .from('countdowns')
-        .select('id, event_name, target_date, is_active')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .order('target_date', { ascending: true })
+      apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true')
+        .then((res) => ({ data: res?.countdowns || [], error: null }))
+        .catch((error) => ({ data: [], error }))
     ),
 
     // 11. Reminders / Calendar events

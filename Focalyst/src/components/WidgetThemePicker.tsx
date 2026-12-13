@@ -15,6 +15,7 @@ import {
 } from '../services/widgetSync';
 import { queryCache } from '../utils/queryCache';
 import { supabase } from '../utils/supabase';
+import { apiFetch } from '../services/apiClient';
 import type { WidgetColorPreset } from '../widgets/types';
 
 const PRESETS: {
@@ -91,14 +92,13 @@ export const WidgetThemePicker: React.FC = () => {
 
         let rawCountdowns = queryCache.getSync<any[]>(`user:${uid}:countdowns`);
         if (!rawCountdowns || rawCountdowns.length === 0) {
-          const { data, error } = await supabase
-            .from('countdowns')
-            .select('*')
-            .eq('user_id', uid)
-            .eq('is_active', true)
-            .order('created_at', { ascending: false });
-          if (!error && data) {
-            rawCountdowns = data;
+          try {
+            const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true');
+            if (res?.countdowns) {
+              rawCountdowns = res.countdowns;
+            }
+          } catch {
+            // ignore fetch error
           }
         }
         if (cancelled || !rawCountdowns || rawCountdowns.length === 0) return;

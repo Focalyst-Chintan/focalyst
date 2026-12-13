@@ -3,6 +3,7 @@ import { File } from 'expo-file-system';
 import { FOCALYST_AI_PERSONA } from '../constants/focalystPersona';
 import { AuthorizedUserContext } from './focalystContextService';
 import { supabase } from '../utils/supabase';
+import { apiFetch } from './apiClient';
 import { awardXP } from '../utils/xpService';
 import { queryCache } from '../utils/queryCache';
 import * as Crypto from 'expo-crypto';
@@ -906,18 +907,18 @@ export async function executeTool(
           }
         }
 
-        const payload: any = {
-          user_id: userId,
-          event_name: (args.event_name || '').trim(),
-          target_date: args.target_date,
-          icon: args.icon || '📅',
-          color: args.color || '#2563EB',
-          is_active: true,
-        };
-
-        const { data, error } = await supabase.from('countdowns').insert([payload]).select().single();
-        if (error) throw error;
-        return { success: true, data: { id: data.id, event_name: data.event_name, target_date: data.target_date } };
+        const res = await apiFetch<{ countdown: any }>('/api/countdowns', {
+          method: 'POST',
+          body: JSON.stringify({
+            event_name: (args.event_name || '').trim(),
+            target_date: args.target_date,
+            icon: args.icon || '📅',
+            color: args.color || '#2563EB',
+            is_active: true,
+          }),
+        });
+        const data = res?.countdown;
+        return { success: true, data: { id: data?.id, event_name: data?.event_name, target_date: data?.target_date } };
       }
 
       default:
