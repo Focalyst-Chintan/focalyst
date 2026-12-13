@@ -149,7 +149,288 @@ export interface GroqChatResponse {
   }>;
 }
 
-const FOCALYST_BACKEND_URL = 'https://focalyst.online';
+const FOCALYST_BACKEND_URL = (
+  process.env.EXPO_PUBLIC_BACKEND_URL || 'https://focalyst.online'
+).replace(/\/+$/, '');
+
+export interface StreamChatCallbacks {
+  onStatus?: (text: string) => void;
+  onStepDone?: (label: string) => void;
+  onDelta?: (chunk: string) => void;
+  onDone?: (payload: { mutated: string[]; fullText: string }) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Extracts clean assistant text if a raw response body contains SSE `data: {...}` lines.
+ */
+function extractTextFromSSEOrRaw(rawBody: string): {
+  text: string;
+  mutated: string[];
+  hadSSE: boolean;
+  sseError: string | null;
+} {
+  if (!rawBody || !rawBody.includes('data: ')) {
+    return { text: rawBody, mutated: [], hadSSE: false, sseError: null };
+  }
+  const lines = rawBody.split('\n');
+  let text = '';
+  let mutated: string[] = [];
+  let hadSSE = false;
+  let sseError: string | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data: ') || trimmed === 'data: [DONE]') continue;
+    try {
+      const parsed = JSON.parse(trimmed.slice(6));
+      if (parsed && typeof parsed.type === 'string') {
+        hadSSE = true;
+        if (parsed.type === 'delta' && typeof parsed.text === 'string') {
+          text += parsed.text;
+        } else if (parsed.type === 'done' && Array.isArray(parsed.mutated)) {
+          mutated = parsed.mutated;
+        } else if (parsed.type === 'error' && typeof parsed.message === 'string') {
+          sseError = parsed.message;
+        }
+      }
+    } catch {}
+  }
+
+  return { text: hadSSE ? text : rawBody, mutated, hadSSE, sseError };
+}
+
+/**
+ * Silently pre-warms the authenticated user's 60s live snapshot on the backend
+ * when AskFocalystModal opens so preset taps respond near-instantaneously.
+ */
+export async function prewarmPresetCache(): Promise<void> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (!token) return;
+
+    await fetch(`${FOCALYST_BACKEND_URL}/api/ai/preset-cache`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+    });
+  } catch {
+    // Non-blocking background warmup
+  }
+}
+
+/**
+ * Incremental SSE streaming client for React Native (iOS & Android) using XMLHttpRequest.onprogress.
+ */
+export async function streamChatMessageFromBackend(
+  userMessageText: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  callbacks: StreamChatCallbacks,
+  externalSignal?: AbortSignal
+): Promise<{ content: string; mutated: string[] }> {
+  await enforceAIRateLimit('chat');
+  const accessToken = await getAuthAccessToken();
+
+  const outboundMessages = boundChatMessages([
+    ...history.slice(-5).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: typeof m.content === 'string' ? m.content.slice(0, 1500) : '',
+    })),
+    { role: 'user', content: userMessageText.slice(0, 1500) },
+  ]);
+
+  return new Promise<{ content: string; mutated: string[] }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let lastIndex = 0;
+    let sseBuffer = '';
+    let accumulatedText = '';
+    let mutatedDomains: string[] = [];
+    let isSettled = false;
+
+    const timeoutId = setTimeout(() => {
+      if (isSettled) return;
+      isSettled = true;
+      try {
+        xhr.abort();
+      } catch {}
+      const err = new Error('Request timed out or failed to reach Focalyst AI. Please try again.');
+      err.name = 'AbortError';
+      reject(err);
+    }, 28000);
+
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    const onExternalAbort = () => {
+      if (isSettled) return;
+      isSettled = true;
+      cleanup();
+      try {
+        xhr.abort();
+      } catch {}
+      const err = new Error('Request aborted');
+      err.name = 'AbortError';
+      reject(err);
+    };
+
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        onExternalAbort();
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort);
+    }
+
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('data: ') || trimmed === 'data: [DONE]') {
+        return;
+      }
+      try {
+        const event = JSON.parse(trimmed.slice(6));
+        if (!event || typeof event.type !== 'string') return;
+
+        switch (event.type) {
+          case 'status':
+            if (typeof event.text === 'string' && event.text) {
+              callbacks.onStatus?.(event.text);
+            }
+            break;
+          case 'step_done':
+            if (typeof event.label === 'string' && event.label) {
+              callbacks.onStepDone?.(event.label);
+            }
+            break;
+          case 'delta':
+            if (typeof event.text === 'string' && event.text.length > 0) {
+              accumulatedText += event.text;
+              callbacks.onDelta?.(event.text);
+            }
+            break;
+          case 'done':
+            if (Array.isArray(event.mutated)) {
+              mutatedDomains = event.mutated;
+            }
+            break;
+          case 'error':
+            if (typeof event.message === 'string' && event.message) {
+              callbacks.onError?.(event.message);
+            }
+            break;
+        }
+      } catch {
+        // Ignore partial JSON line
+      }
+    };
+
+    const consumeNewText = ( flushRemainder = false ) => {
+      const raw = xhr.responseText || '';
+      if (raw.length > lastIndex) {
+        const chunk = raw.slice(lastIndex);
+        lastIndex = raw.length;
+        sseBuffer += chunk;
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() || '';
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+      if (flushRemainder && sseBuffer.trim()) {
+        processLine(sseBuffer);
+        sseBuffer = '';
+      }
+    };
+
+    xhr.open('POST', `${FOCALYST_BACKEND_URL}/api/ai/chat`, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.setRequestHeader('Accept', 'text/event-stream');
+
+    xhr.onprogress = () => {
+      if (isSettled) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        consumeNewText(false);
+      }
+    };
+
+    xhr.onload = () => {
+      if (isSettled) return;
+      isSettled = true;
+      cleanup();
+
+      const status = xhr.status;
+      const rawBody = xhr.responseText || '';
+
+      if (status < 200 || status >= 300) {
+        let parsedErr: any = null;
+        try {
+          parsedErr = JSON.parse(rawBody);
+        } catch {}
+
+        if (status === 401) {
+          reject(new AIRateLimitError('Please sign in to use Focalyst AI.', 'UNAUTHENTICATED'));
+          return;
+        }
+        if (status === 429) {
+          reject(
+            new AIRateLimitError(
+              parsedErr?.error || 'Daily AI limit reached. Please try again tomorrow.',
+              'DAILY_LIMIT_REACHED',
+              0
+            )
+          );
+          return;
+        }
+        reject(new Error(parsedErr?.error || `Focalyst AI returned status ${status}`));
+        return;
+      }
+
+      consumeNewText(true);
+
+      // Fallback if response was plain text or JSON rather than SSE frames
+      if (!accumulatedText.trim() && rawBody.trim()) {
+        const extracted = extractTextFromSSEOrRaw(rawBody);
+        if (extracted.sseError) {
+          reject(new Error(extracted.sseError));
+          return;
+        }
+        if (extracted.text.trim()) {
+          accumulatedText = extracted.text.trim();
+          callbacks.onDelta?.(accumulatedText);
+        }
+        if (extracted.mutated.length > 0) {
+          mutatedDomains = extracted.mutated;
+        }
+      }
+
+      const finalContent =
+        accumulatedText.trim() ||
+        "I couldn't generate a response for that just now. Please try again.";
+      callbacks.onDone?.({ mutated: mutatedDomains, fullText: finalContent });
+      resolve({ content: finalContent, mutated: mutatedDomains });
+    };
+
+    xhr.onerror = () => {
+      if (isSettled) return;
+      isSettled = true;
+      cleanup();
+      reject(
+        new Error(
+          'Unable to reach Focalyst AI right now. Please check your connection and try again.'
+        )
+      );
+    };
+
+    xhr.send(JSON.stringify({ messages: outboundMessages }));
+  });
+}
 
 export function getOpenRouterApiKey(): string {
   return '';
@@ -800,21 +1081,29 @@ export async function executeChatCompletion({
     const rawBody = await response.text();
 
     let content = rawBody;
-    try {
-      const parsed = JSON.parse(rawBody);
-      if (parsed?.choices?.[0]?.message) {
-        return {
-          data: parsed,
-          modelUsed: providerHeader === 'gemini' ? `google/${AI_MODELS.GEMINI_BACKUP}` : primaryModel,
-        };
+    const sseParsed = extractTextFromSSEOrRaw(rawBody);
+    if (sseParsed.hadSSE) {
+      if (sseParsed.sseError) {
+        throw new Error(sseParsed.sseError);
       }
-      if (typeof parsed?.reply === 'string') {
-        content = parsed.reply;
-      } else if (typeof parsed?.content === 'string') {
-        content = parsed.content;
+      content = sseParsed.text;
+    } else {
+      try {
+        const parsed = JSON.parse(rawBody);
+        if (parsed?.choices?.[0]?.message) {
+          return {
+            data: parsed,
+            modelUsed: providerHeader === 'gemini' ? `google/${AI_MODELS.GEMINI_BACKUP}` : primaryModel,
+          };
+        }
+        if (typeof parsed?.reply === 'string') {
+          content = parsed.reply;
+        } else if (typeof parsed?.content === 'string') {
+          content = parsed.content;
+        }
+      } catch {
+        // Plain text stream response from /api/ai/chat
       }
-    } catch {
-      // Plain text stream response from /api/ai/chat
     }
 
     const trimmedContent = content.trim();
@@ -1026,39 +1315,9 @@ export async function sendChatMessageToGroq(
     }
   }
 
-  // FALLBACK INTENT DETECTOR FOR VOICE / CASUAL TASK CREATION:
-  // If the user said "Add task..." or "Added task..." or "Remind me to...", but the LLM did not call the function
-  const isExplicitAddTaskIntent =
-    /^(add|added|create|set)\s+(a\s+)?task\b/i.test(userMessageText.trim()) ||
-    /^task\s*:\s*/i.test(userMessageText.trim()) ||
-    /\badd (a )?task to\b/i.test(userMessageText.trim());
-
-  if (isExplicitAddTaskIntent && toolsExecuted.length === 0) {
-    try {
-      let rawTitle = userMessageText
-        .replace(/^(add|added|create|set)\s+(a\s+)?task\s+(named|called|to|for|it['’]s|:)?\s*/i, '')
-        .replace(/^task\s*:\s*/i, '')
-        .trim();
-      
-      if (rawTitle.length > 0 && context) {
-        const fallbackExec = await executeTool('create_task', { title: rawTitle }, userId, context);
-        if (fallbackExec.success && fallbackExec.data) {
-          toolsExecuted.push({
-            name: 'create_task',
-            args: { title: rawTitle },
-            result: fallbackExec,
-          });
-          return {
-            content: `Added "${fallbackExec.data.title}" to your tasks.`,
-            modelUsed,
-            toolsExecuted,
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('[Focalyst AI] Fallback task creation attempt failed:', e);
-    }
-  }
+  // NOTE: Client-side regex task-creation fallback is disabled when using /api/ai/chat
+  // because the backend executes tools authoritatively and directly confirms writes,
+  // preventing duplicate task creation.
 
   return {
     content: assistantMessage.content || '',

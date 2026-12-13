@@ -1,5 +1,5 @@
-import { Button, HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { background, buttonStyle, cornerRadius, font, foregroundStyle, frame, lineLimit, padding, truncationMode } from '@expo/ui/swift-ui/modifiers';
+import { Box, Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, size, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { HeatmapWidgetProps, WidgetEnv } from './types';
 
@@ -8,6 +8,8 @@ const HeatmapWidget = (props: HeatmapWidgetProps, env?: WidgetEnv) => {
   const scheme = env?.colorScheme ?? props.systemScheme ?? 'dark';
   const isDark = scheme === 'dark';
   const preset = props.preset ?? 'cobalt';
+
+  const cornerRadius = (r: number) => clip(Shapes.RoundedCorner(r));
 
   const getTheme = () => {
     if (preset === 'white' || (preset === 'monochrome' && !isDark)) {
@@ -29,98 +31,49 @@ const HeatmapWidget = (props: HeatmapWidgetProps, env?: WidgetEnv) => {
 
   const t = getTheme();
   const fallbackHabit = Array.isArray(props.habits) && props.habits.length > 0 ? props.habits[0] : null;
-  const activeHabitId = props.habitId || fallbackHabit?.id || 'default';
-  const displayHabitName = props.habitName || fallbackHabit?.habitName || '';
+  const displayHabitName = props.habitName || fallbackHabit?.habitName || 'Habit';
   const displayTotalDays = props.totalDays ?? fallbackHabit?.totalDays ?? 0;
-  const displayCompletedToday = Boolean(props.completedToday ?? fallbackHabit?.completedToday);
   const displayGridLevels =
     Array.isArray(props.gridLevels) && props.gridLevels.length > 0
       ? props.gridLevels
       : fallbackHabit?.gridLevels || [];
 
-  const getTodayCellIdx = () => {
-    if (typeof props.todayCellIndex === 'number' && props.todayCellIndex >= 0 && props.todayCellIndex < 35) {
-      return props.todayCellIndex;
-    }
-    const now = new Date();
-    const first = new Date(now.getFullYear(), now.getMonth(), 1);
-    const offset = (first.getDay() + 6) % 7;
-    return offset + now.getDate() - 1;
-  };
-
   const rows = [0, 1, 2, 3, 4];
   const cols = [0, 1, 2, 3, 4, 5, 6];
 
   return (
-    <VStack modifiers={[padding({ all: 11 }), background(t.bg)]}>
-      <Button
-        target={`heatmap-toggle-${activeHabitId}`}
-        modifiers={[buttonStyle('plain')]}
-        onPress={() => {
-          const nextDone = !displayCompletedToday;
-          const curTotal = Math.max(0, Math.floor(Number(displayTotalDays) || 0));
-          const nextTotal = nextDone ? curTotal + 1 : Math.max(0, curTotal - 1);
-          const curGrid = [...displayGridLevels];
-          const todayIdx = getTodayCellIdx();
-          if (todayIdx >= 0 && todayIdx < 35) {
-            while (curGrid.length < 35) curGrid.push(0);
-            curGrid[todayIdx] = nextDone ? 4 : 1;
-          }
-          const prevMap =
-            props.toggledHabitMap && typeof props.toggledHabitMap === 'object'
-              ? props.toggledHabitMap
-              : {};
-          return {
-            ...props,
-            habitId: activeHabitId,
-            completedToday: nextDone,
-            totalDays: nextTotal,
-            gridLevels: curGrid,
-            lastToggledHabitId: activeHabitId,
-            toggledHabitMap: { ...prevMap, [activeHabitId]: nextDone },
-            updatedAtMs: Date.now(),
-          };
-        }}
-      >
-        <HStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(t.headerBg), cornerRadius(8)]}>
-          <Text
-            modifiers={[
-              font({ size: 12, weight: 'bold' }),
-              foregroundStyle(t.text),
-              lineLimit(1),
-              truncationMode('tail'),
-            ]}
-          >
-            {displayHabitName}
-          </Text>
-          <Spacer minLength={4} />
-          <Text modifiers={[font({ size: 11, weight: 'semibold' }), foregroundStyle(t.muted)]}>
-            {`${displayTotalDays}d`}
-          </Text>
-        </HStack>
-      </Button>
+    <Column modifiers={[fillMaxSize(), background(t.bg), cornerRadius(16), padding(11, 11, 11, 11)]}>
+      <Row modifiers={[fillMaxWidth(), background(t.headerBg), cornerRadius(8), padding(8, 5, 8, 5)]}>
+        <Text color={t.text} style={{ fontSize: 12, fontWeight: 'bold' }}>
+          {displayHabitName}
+        </Text>
+        <Spacer modifiers={[weight(1)]} />
+        <Text color={t.muted} style={{ fontSize: 11, fontWeight: 'bold' }}>
+          {`${displayTotalDays}d`}
+        </Text>
+      </Row>
 
-      <Spacer />
+      <Spacer modifiers={[weight(1)]} />
 
-      <VStack>
+      <Column modifiers={[fillMaxWidth()]}>
         {rows.map((r) => (
-          <HStack key={`row-${r}`} modifiers={[padding({ vertical: 1.5 })]}>
+          <Row key={`row-${r}`} modifiers={[fillMaxWidth(), padding(0, 1, 0, 1)]}>
+            <Spacer modifiers={[weight(1)]} />
             {cols.map((c) => {
               const idx = r * 7 + c;
               const lvl = Math.max(0, Math.min(4, displayGridLevels[idx] ?? 0));
               return (
-                <VStack
+                <Box
                   key={`cell-${idx}`}
-                  modifiers={[frame({ width: 13.5, height: 13.5 }), background(t.levels[lvl]), cornerRadius(3.5)]}
-                >
-                  {null}
-                </VStack>
+                  modifiers={[size(14, 14), background(t.levels[lvl]), cornerRadius(3), padding(1, 1, 1, 1)]}
+                />
               );
             })}
-          </HStack>
+            <Spacer modifiers={[weight(1)]} />
+          </Row>
         ))}
-      </VStack>
-    </VStack>
+      </Column>
+    </Column>
   );
 };
 

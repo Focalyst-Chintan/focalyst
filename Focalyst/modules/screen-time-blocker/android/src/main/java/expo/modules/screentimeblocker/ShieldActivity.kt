@@ -43,14 +43,22 @@ class ShieldActivity : Activity() {
     const val EXTRA_UNLOCK_APP = "blockingUnlockApp"
     const val EXTRA_UNLOCK_LEVEL = "blockingUnlockLevel"
 
-    fun launch(context: Context, packageName: String) {
+    fun launch(context: Context, packageName: String): Boolean {
       val intent = Intent(context, ShieldActivity::class.java)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .addFlags(
+          Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        )
         .putExtra(EXTRA_BLOCKED_PACKAGE, packageName)
-      try {
+      return try {
+        Log.i(TAG, "Launching ShieldActivity for $packageName")
         context.startActivity(intent)
+        true
       } catch (e: Exception) {
-        Log.w(TAG, "Could not show shield for $packageName: ${e.message}")
+        Log.e(TAG, "Could not show shield for $packageName: ${e.message}", e)
+        false
       }
     }
   }
@@ -215,10 +223,12 @@ class ShieldActivity : Activity() {
 
   private fun setupWindow(dark: Boolean) {
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    @Suppress("DEPRECATION")
-    window.statusBarColor = Color.TRANSPARENT
-    @Suppress("DEPRECATION")
-    window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      @Suppress("DEPRECATION")
+      window.statusBarColor = Color.TRANSPARENT
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = Color.TRANSPARENT
+    }
     WindowCompat.getInsetsController(window, window.decorView).apply {
       isAppearanceLightStatusBars = !dark
       isAppearanceLightNavigationBars = !dark

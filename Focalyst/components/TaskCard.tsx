@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,7 @@ import {
   Platform,
   ActionSheetIOS,
   Alert,
+  findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -72,15 +73,18 @@ export default function TaskCard({
   onDelete,
   onMoveToToday,
 }: TaskCardProps) {
-  
+  const optionsTriggerRef = useRef<View>(null);
+
   const handleOptionsMenu = () => {
     if (Platform.OS === 'ios') {
+      const anchor = findNodeHandle(optionsTriggerRef.current) ?? undefined;
       ActionSheetIOS.showActionSheetWithOptions(
         {
           options: ['Cancel', 'Edit', 'Delete'],
           destructiveButtonIndex: 2,
           cancelButtonIndex: 0,
           title: item.title,
+          anchor,
         },
         (buttonIndex) => {
           if (buttonIndex === 1) {
@@ -198,13 +202,15 @@ export default function TaskCard({
             <Text style={styles.moveToTodayText}>Today</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity
-            style={styles.optionsButton}
-            onPress={handleOptionsMenu}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="ellipsis-vertical" size={18} color={textSecondary} />
-          </TouchableOpacity>
+          <View ref={optionsTriggerRef} collapsable={false}>
+            <TouchableOpacity
+              style={styles.optionsButton}
+              onPress={handleOptionsMenu}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="ellipsis-vertical" size={18} color={textSecondary} />
+            </TouchableOpacity>
+          </View>
         )}
       </View>
     </View>

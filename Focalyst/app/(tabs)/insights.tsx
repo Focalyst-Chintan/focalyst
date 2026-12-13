@@ -9,6 +9,7 @@ import {
   Modal,
   Pressable,
   DeviceEventEmitter,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../src/utils/supabase';
@@ -44,7 +45,11 @@ import { AtmosphericScreenBackground } from '../../components/AtmosphericScreenB
 import { SegmentedToggle } from '../../components/ui/SegmentedToggle';
 import { TactilePressable } from '../../components/ui/TactilePressable';
 import {
+  clearWrappedMemoryCache,
   fetchYearWrapped,
+  getActiveWrappedYear,
+  getCachedYearWrappedAsync,
+  getCachedYearWrappedSync,
   hasMeaningfulWrappedActivity,
   isWrappedWindowActive,
 } from '../../src/services/wrappedService';
@@ -74,7 +79,52 @@ export default function InsightsTab() {
   
   // Theme State
   const [isDarkMode, setIsDarkMode] = useState(true);
-  const [wrappedAvailable, setWrappedAvailable] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const isTabletWidth = windowWidth >= 700;
+  const activeWrappedYear = getActiveWrappedYear();
+  const wrappedInFlightRef = useRef(false);
+
+  const checkWrappedAvailability = useCallback(async () => {
+    const windowActive = isWrappedWindowActive();
+    if (!currentUserId) {
+      clearWrappedMemoryCache();
+    }
+    if (!windowActive || !currentUserId) {
+      if (__DEV__) {
+        console.log('[Wrapped] prefetch skipped', {
+          windowActive,
+          hasUser: Boolean(currentUserId),
+        });
+      }
+      return;
+    }
+    if (getCachedYearWrappedSync(currentUserId, activeWrappedYear)) {
+      return;
+    }
+    const diskCached = await getCachedYearWrappedAsync(currentUserId, activeWrappedYear);
+    if (diskCached) {
+      return;
+    }
+    if (wrappedInFlightRef.current) return;
+    wrappedInFlightRef.current = true;
+    try {
+      const res = await fetchYearWrapped({ year: activeWrappedYear, preview: false });
+      const meaningful =
+        res.status === 'ready' && hasMeaningfulWrappedActivity(res.data.payload);
+      if (__DEV__) {
+        console.log('[Wrapped] prefetch', {
+          year: activeWrappedYear,
+          windowActive,
+          resStatus: res.status,
+          hasMeaningfulActivity: meaningful,
+        });
+      }
+    } catch {
+      // Silent background prefetch; banner remains visible for all signed-in users
+    } finally {
+      wrappedInFlightRef.current = false;
+    }
+  }, [activeWrappedYear, currentUserId]);
 
   // Local YYYY-MM-DD Date Formatter (Prevents UTC midnight backward shift)
   const formatLocalYMD = (d: Date = new Date()): string =>
@@ -104,27 +154,17 @@ export default function InsightsTab() {
         void refreshProfile();
       }
 
-      if (isWrappedWindowActive()) {
-        fetchYearWrapped({ year: 2026, preview: false })
-          .then((res) => {
-            if (isMounted) {
-              setWrappedAvailable(
-                res.status === 'ready' && hasMeaningfulWrappedActivity(res.data.payload)
-              );
-            }
-          })
-          .catch(() => {
-            if (isMounted) setWrappedAvailable(false);
-          });
-      } else {
-        setWrappedAvailable(false);
-      }
+      void checkWrappedAvailability();
 
       return () => {
         isMounted = false;
       };
-    }, [currentUserId])
+    }, [currentUserId, checkWrappedAvailability])
   );
+
+  useEffect(() => {
+    void checkWrappedAvailability();
+  }, [checkWrappedAvailability]);
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('themeChanged', (newVal: boolean) => {
@@ -211,6 +251,9 @@ export default function InsightsTab() {
 
   // Load and refresh insights with queryCache & strict date bounds
   const fetchInsights = async (forceRefresh: boolean = false) => {
+    if (forceRefresh) {
+      void checkWrappedAvailability();
+    }
     const uid = currentUserId || userId;
     if (!uid) return;
 
@@ -469,11 +512,11 @@ export default function InsightsTab() {
         keyboardShouldPersistTaps="handled"
         scrollEnabled={true}
       >
-        {/* 2026 Year Wrapped Entry Card (Dec 4 – Jan 5) */}
-        {isWrappedWindowActive() && wrappedAvailable && (
+        {/* Annual Year Wrapped Entry Card */}
+        {isWrappedWindowActive() && Boolean(currentUserId) && (
           <TouchableOpacity
             activeOpacity={0.9}
-            onPress={() => router.push('/wrapped?year=2026' as any)}
+            onPress={() => router.push(`/wrapped?year=${activeWrappedYear}` as any)}
             style={{ marginBottom: 14 }}
           >
             <LinearGradient
@@ -482,34 +525,40 @@ export default function InsightsTab() {
               end={{ x: 0.95, y: 1 }}
               style={{
                 borderRadius: 18,
-                paddingVertical: 15,
-                paddingHorizontal: 18,
+                paddingVertical: isTabletWidth ? 20 : 18,
+                paddingHorizontal: isTabletWidth ? 22 : 18,
                 borderWidth: 1,
                 borderColor: 'rgba(61, 200, 255, 0.28)',
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: 12,
               }}
             >
-              <View style={{ flex: 1, gap: 3 }}>
+              <View style={{ flex: 1, gap: 5 }}>
                 <Text
                   style={{
                     color: '#3DC8FF',
-                    fontSize: 10,
+                    fontSize: isTabletWidth ? 11 : 10,
                     fontWeight: '700',
                     letterSpacing: 1.6,
                   }}
                 >
-                  FOCALYST · 2026
+                  {`FOCALYST · ${activeWrappedYear}`}
                 </Text>
-                <Text style={{ color: '#F8FAFC', fontSize: 16, fontWeight: '700' }}>
-                  Your 2026 Wrapped is Here
-                </Text>
-                <Text style={{ color: 'rgba(226, 232, 240, 0.78)', fontSize: 12 }}>
-                  Open your Dec 4 – Jan 5 annual story
+                <Text
+                  style={{
+                    color: '#F8FAFC',
+                    fontSize: isTabletWidth ? 24 : 21,
+                    lineHeight: isTabletWidth ? 30 : 26,
+                    fontWeight: '700',
+                    letterSpacing: -0.3,
+                  }}
+                >
+                  {`Your ${activeWrappedYear} Wrapped is Here`}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#3DC8FF" />
+              <Ionicons name="chevron-forward" size={isTabletWidth ? 22 : 20} color="#3DC8FF" />
             </LinearGradient>
           </TouchableOpacity>
         )}

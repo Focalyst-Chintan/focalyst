@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
@@ -13,7 +13,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAdaptiveLayout } from '../src/layout/adaptive';
 
 const NAV_ITEMS = [
   { route: 'plan', Icon: CalendarDays },
@@ -46,7 +46,11 @@ type Props = {
 export default function FloatingGlassTabBar({
   activeRoute, isDarkMode = true, hidden = false, onNavigate, onAddTask, onStartSession, onVoice, onChat,
 }: Props) {
-  const insets = useSafeAreaInsets();
+  const { insets, gutterLeft, gutterRight } = useAdaptiveLayout();
+  const lastBottomInsetRef = useRef(insets.bottom);
+  if (insets.bottom > 0) {
+    lastBottomInsetRef.current = insets.bottom;
+  }
   const progress = useSharedValue(0);
   const plusScale = useSharedValue(1);
   const [isOpen, setIsOpen] = useState(false);
@@ -59,8 +63,19 @@ export default function FloatingGlassTabBar({
   const isInitialized = useSharedValue(false);
 
   useEffect(() => {
-    progress.value = withSpring(progress.value > 0.5 ? 1 : 0, SPRING);
-  }, [activeRoute]);
+    if (hidden) {
+      setIsOpen(false);
+      progress.value = 0;
+    } else {
+      progress.value = 0;
+    }
+  }, [hidden, progress]);
+
+  useEffect(() => {
+    if (!hidden) {
+      progress.value = withSpring(progress.value > 0.5 ? 1 : 0, SPRING);
+    }
+  }, [activeRoute, hidden, progress]);
 
   useEffect(() => {
     if (trackWidth > 0) {
@@ -120,9 +135,13 @@ export default function FloatingGlassTabBar({
     [onAddTask, onStartSession, onVoice, onChat][index]();
   };
 
+  const stableBottomInset = Platform.OS === 'android'
+    ? Math.max(insets.bottom, lastBottomInsetRef.current)
+    : insets.bottom;
+
   const bottomOffset = Platform.OS === 'ios'
-    ? Math.max(insets.bottom - 14, 12)
-    : Math.max(insets.bottom, 12) + 8;
+    ? Math.max(stableBottomInset - 14, 12)
+    : Math.max(stableBottomInset, 12) + 8;
 
   if (hidden) return null;
 
@@ -134,7 +153,13 @@ export default function FloatingGlassTabBar({
           <Pressable style={StyleSheet.absoluteFill} onPress={() => { setIsOpen(false); progress.value = withSpring(0, SPRING); }} />
         </Animated.View>
       )}
-      <View pointerEvents="box-none" style={[styles.positioner, { bottom: bottomOffset }]}>
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.positioner,
+          { bottom: bottomOffset, left: gutterLeft + 16, right: gutterRight + 16 },
+        ]}
+      >
         <Animated.View style={[styles.capsule, { backgroundColor: capsuleBg }, capsuleStyle]}>
           <BlurView intensity={24} tint={isDarkMode ? 'dark' : 'light'} style={StyleSheet.absoluteFill} pointerEvents="none" />
           <View pointerEvents="none" style={[styles.surface, { backgroundColor: surfaceBg }]} />

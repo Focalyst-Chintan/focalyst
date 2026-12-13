@@ -101,18 +101,32 @@ export function BlockingStatusStrip({ isBreak, isPaused, timeLeftSec, onAutoEnd 
     );
     if (fix) right = <BarAction label={session?.blockedByPlan ? 'Upgrade' : 'Fix'} color={c.accent} onPress={fix} />;
   } else if (shield.active) {
+    const totalCount = selectionTotal(config.blocklistSummary);
     left = (
-      <>
-        <Pressable onPress={openUnlock} accessibilityLabel="Unlock apps" hitSlop={6}>
-          <AppIconStrip count={config.blocklistSummary.appCount} size={22} locked animateOnMount ringColor={c.surface} />
+      <View style={styles.iconsGroup}>
+        <Pressable onPress={openUnlock} accessibilityLabel="Unlock apps" hitSlop={6} style={styles.iconsWrap}>
+          <AppIconStrip
+            count={config.blocklistSummary.appCount}
+            size={22}
+            maxIcons={3}
+            locked
+            animateOnMount
+            ringColor={c.surface}
+          />
         </Pressable>
-        <Text numberOfLines={1} style={[styles.label, { color: strong }]}>
-          {selectionTotal(config.blocklistSummary)} locked
-        </Text>
-        <LevelChip level={shield.level} compact />
-      </>
+        {totalCount > 0 && totalCount <= 3 && (
+          <Text numberOfLines={1} style={[styles.label, { color: strong, flexShrink: 0 }]}>
+            {totalCount} locked
+          </Text>
+        )}
+      </View>
     );
-    right = <BarAction label={shield.level === 'locked' ? 'Emergency' : 'Unlock'} color={c.accent} onPress={openUnlock} />;
+    right = (
+      <View style={styles.rightGroup}>
+        <LevelChip level={shield.level} compact />
+        <BarAction label={shield.level === 'locked' ? 'Emergency' : 'Unlock'} color={c.accent} onPress={openUnlock} />
+      </View>
+    );
   } else {
     const line =
       phase === 'focus_emergency_open'
@@ -139,6 +153,11 @@ export function BlockingStatusStrip({ isBreak, isPaused, timeLeftSec, onAutoEnd 
       {firmPause && !unlockWindow && (
         <Text numberOfLines={2} style={[type.caption, type.tabular, styles.pauseNote, { color: c.textSecondary }]}>
           Apps stay locked while paused · Session ends in {formatCountdown(pauseLeftSec)} if you don't resume
+        </Text>
+      )}
+      {isPaused && phase === 'paused_locked' && session?.level === 'locked' && !unlockWindow && (
+        <Text numberOfLines={2} style={[type.caption, styles.pauseNote, { color: c.textSecondary }]}>
+          Timer paused · Blocked apps stay locked until you resume and finish
         </Text>
       )}
     </View>
@@ -169,7 +188,10 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   left: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0 },
-  label: { fontSize: 14, lineHeight: 18, fontWeight: '600', flexShrink: 1, fontVariant: ['tabular-nums'] },
+  iconsGroup: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0 },
+  iconsWrap: { flexShrink: 0 },
+  rightGroup: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 0 },
+  label: { fontSize: 14, lineHeight: 18, fontWeight: '600', flexShrink: 1, minWidth: 0, fontVariant: ['tabular-nums'] },
   action: { minHeight: 44, justifyContent: 'center', flexShrink: 0 },
   actionLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600' },
   pauseNote: { marginTop: 6, textAlign: 'center' },

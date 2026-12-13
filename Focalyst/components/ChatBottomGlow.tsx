@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
 
-type Props = { isDark: boolean; height?: `${number}%` | number };
+type Props = { isDark: boolean; height?: `${number}%` | number; dimmed?: boolean };
 
 const THEMES = {
   dark: {
@@ -32,10 +32,10 @@ const THEMES = {
   },
 } as const;
 
-export default function ChatBottomGlow({ isDark, height = '58%' }: Props) {
+export default function ChatBottomGlow({ isDark, height = '58%', dimmed = false }: Props) {
   const t = isDark ? THEMES.dark : THEMES.light;
   return (
-    <View pointerEvents="none" style={[styles.wrap, { height }]}>
+    <View pointerEvents="none" style={[styles.wrap, { height, opacity: dimmed ? 0.28 : 1 }]}>
       <LinearGradient
         colors={t.colors as any}
         locations={t.locations as any}

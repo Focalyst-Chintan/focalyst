@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_preview_bg"
+    android:padding="15dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:background="@drawable/widget_preview_header_bg" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:gravity="center_vertical">
+        <TextView android:id="@+id/heatmap_habit_name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Habit" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" />
+        <TextView android:id="@+id/heatmap_total_days" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0d" android:textColor="#93C5FD" android:textSize="13sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal" android:orientation="vertical">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="5dp" android:orientation="horizontal">
+            <ImageView android:id="@+id/heatmap_cell_0" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_1" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_2" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_3" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_4" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_5" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_6" android:layout_width="22dp" android:layout_height="22dp" android:background="@drawable/widget_cell_lvl0" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="5dp" android:orientation="horizontal">
+            <ImageView android:id="@+id/heatmap_cell_7" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_8" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_9" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_10" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_11" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_12" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_13" android:layout_width="22dp" android:layout_height="22dp" android:background="@drawable/widget_cell_lvl0" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="5dp" android:orientation="horizontal">
+            <ImageView android:id="@+id/heatmap_cell_14" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_15" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_16" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_17" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_18" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_19" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_20" android:layout_width="22dp" android:layout_height="22dp" android:background="@drawable/widget_cell_lvl0" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="5dp" android:orientation="horizontal">
+            <ImageView android:id="@+id/heatmap_cell_21" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_22" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_23" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_24" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_25" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_26" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_27" android:layout_width="22dp" android:layout_height="22dp" android:background="@drawable/widget_cell_lvl0" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
+            <ImageView android:id="@+id/heatmap_cell_28" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_29" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_30" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_31" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_32" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_33" android:layout_width="22dp" android:layout_height="22dp" android:layout_marginEnd="5dp" android:background="@drawable/widget_cell_lvl0" />
+            <ImageView android:id="@+id/heatmap_cell_34" android:layout_width="22dp" android:layout_height="22dp" android:background="@drawable/widget_cell_lvl0" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+</LinearLayout>

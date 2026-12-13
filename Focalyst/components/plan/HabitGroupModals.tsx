@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -13,6 +13,7 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
@@ -55,6 +56,7 @@ export const FormGroupModal: React.FC<FormGroupModalProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [leaving, setLeaving] = useState<boolean>(false);
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+  const shareBtnRef = useRef<View>(null);
 
   const habitsList = allHabits.length > 0 ? allHabits : habit ? [habit] : [];
   const activeHabit =
@@ -100,9 +102,14 @@ export const FormGroupModal: React.FC<FormGroupModalProps> = ({
   const handleShareCode = async () => {
     if (!inviteCode) return;
     try {
-      await Share.share({
-        message: `Join my Focalyst Habit Group with code ${inviteCode}! Let's track our daily streaks together on the leaderboard.\n\nDownload Focalyst: https://focalyst.online/app`,
-      });
+      const anchor =
+        Platform.OS === 'ios' ? (findNodeHandle(shareBtnRef.current) ?? undefined) : undefined;
+      await Share.share(
+        {
+          message: `Join my Focalyst Habit Group with code ${inviteCode}! Let's track our daily streaks together on the leaderboard.\n\nDownload Focalyst: https://focalyst.online/app`,
+        },
+        anchor !== undefined ? { anchor } : undefined
+      );
     } catch {}
   };
 
@@ -263,10 +270,12 @@ export const FormGroupModal: React.FC<FormGroupModalProps> = ({
               Share this code with up to 4 friends (max 5 people). They'll enter it on their device to compete on the leaderboard.
             </Text>
 
-            <TouchableOpacity activeOpacity={0.8} onPress={handleShareCode} style={styles.primaryBlueBtn}>
-              <Ionicons color="#FFFFFF" name="share-outline" size={18} />
-              <Text style={styles.primaryBlueBtnText}>Share Code</Text>
-            </TouchableOpacity>
+            <View ref={shareBtnRef} collapsable={false} style={{ width: '100%' }}>
+              <TouchableOpacity activeOpacity={0.8} onPress={handleShareCode} style={styles.primaryBlueBtn}>
+                <Ionicons color="#FFFFFF" name="share-outline" size={18} />
+                <Text style={styles.primaryBlueBtnText}>Share Code</Text>
+              </TouchableOpacity>
+            </View>
 
             <View style={styles.bottomRowActions}>
               <TouchableOpacity disabled={leaving} onPress={handleLeaveGroup} style={styles.leaveBtn}>

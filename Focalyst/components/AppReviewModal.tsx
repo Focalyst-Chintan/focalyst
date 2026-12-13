@@ -306,13 +306,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(4, 8, 20, 0.82)',
     justifyContent: 'center',
+    alignItems: 'center',
   },
   backdropPress: {
     flex: 1,
+    width: '100%',
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 20,
   },
   card: {
+    width: '100%',
+    maxWidth: 400,
+    alignSelf: 'center',
     backgroundColor: '#111827',
     borderRadius: 28,
     padding: 24,
@@ -346,7 +352,8 @@ const styles = StyleSheet.create({
   starRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
+    justifyContent: 'center',
+    gap: 16,
     marginTop: 20,
   },
   starTouch: {

@@ -371,7 +371,7 @@ const persist = (key: string, value: unknown) => {
 
 export function BlockingProvider({ children }: { children: React.ReactNode }) {
   const supported = (Platform.OS === 'ios' || IS_ANDROID) && Blocker.isAvailable;
-  const { profile } = useUser();
+  const { profile, loading: userLoading } = useUser();
   const isPro = !!profile?.isPro;
 
   const [ready, setReady] = useState(false);
@@ -414,6 +414,9 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
   const canLoosenRef = useRef(true);
   const isProRef = useRef(isPro);
   isProRef.current = isPro;
+  const hydratedRef = useRef(false);
+  const userLoadingRef = useRef(userLoading);
+  userLoadingRef.current = userLoading;
   const planRef = () => ({
     isPro: isProRef.current,
     withinLimits: isProRef.current || !exceedsFreeAppLimit(configRef.current.blocklistSummary),
@@ -515,11 +518,14 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
 
   // ─── Native shields (always run inside the queue) ──────────────────────────
 
-  /** Folds the native log into the Pomodoro session before a native restart or stop wipes it. */
+  /** Folds the native log into the Pomodoro session and drains it so repeated calls never double-count. */
   const collectTelemetry = useCallback(async () => {
     const s = sessionRef.current;
-    if (!nativeRef.current.active || !s) return;
+    if (!s) return;
     const log = await Blocker.getSessionTelemetry();
+    if (log.attemptsCount === 0 && log.unlocksUsed === 0 && log.events.length === 0) {
+      return;
+    }
     const events = toEventRecords(log);
     setSession({
       ...s,
@@ -527,6 +533,8 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       carriedUnlocks: (s.carriedUnlocks ?? 0) + log.unlocksUsed,
       carriedEvents: [...(s.carriedEvents ?? []), ...events],
     });
+    await Blocker.clearSessionTelemetry();
+    setLiveAttempts(0);
   }, [setSession]);
 
   const recordQuickBlock = useCallback(async (quick: QuickBlockState, log: SessionBlockingLog) => {
@@ -570,6 +578,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
 
   /** Makes the native store match every active source. Restarts only when something changed. */
   const reconcileShields = useCallback(async () => {
+    if (!hydratedRef.current || userLoadingRef.current) return;
     const effective = computeEffective(
       sessionRef.current,
       quickRef.current,
@@ -601,7 +610,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
     }
 
     const needsRestart =
-      !current.active || current.level !== effective.level || Math.abs(current.endAt - effective.endAt) > 60_000;
+      !current.active || current.level !== effective.level || Math.abs(current.endAt - effective.endAt) > 5_000;
     if (!needsRestart) {
       if (current.key !== effective.key) setNative({ ...current, key: effective.key });
       return;
@@ -676,7 +685,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
               focusMinutes: snap.ended?.focusMinutes ?? 0,
               endedEarly: !(snap.ended?.completedAll ?? false),
               attemptsCount: done.carriedAttempts,
-              unlocksCount: done.carriedUnlocks ?? 0,
+              unlocksCount: Math.max(done.carriedUnlocks ?? 0, unlockCountsRef.current[done.sessionId] ?? 0),
               emergencyUsed: events.some((e) => e.type === 'emergency'),
               interrupted: done.permissionLost,
               events,
@@ -1231,6 +1240,22 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       }
       await refreshPermission();
       await refreshSelections();
+      if (IS_ANDROID) {
+        const nativeState = await Blocker.getNativeBlockingState();
+        if (nativeState.active) {
+          nativeRef.current = {
+            active: true,
+            level: nativeState.level ?? 'firm',
+            endAt: nativeState.endTimestamp,
+            key: nativeState.sessionId ?? nativeRef.current.key,
+          };
+          setNativeState(nativeRef.current);
+        } else {
+          nativeRef.current = INACTIVE_NATIVE;
+          setNativeState(INACTIVE_NATIVE);
+        }
+      }
+      hydratedRef.current = true;
       setReady(true);
     })();
     readyRef.current.then(() => {
@@ -1238,6 +1263,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       syncAllNativeSchedules();
       // Icons and names for strips, chips and unlock copy (rendered PNGs are cached on disk).
       loadInstalledApps();
+      checkPendingUnlock();
     });
   }, [
     syncAllNativeSchedules,
@@ -1245,6 +1271,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
     refreshPermission,
     refreshSelections,
     loadInstalledApps,
+    checkPendingUnlock,
     setConfig,
     setQuick,
     setSchedules,
@@ -1258,7 +1285,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       setClock(Date.now());
       refreshSelections();
       checkPendingUnlock();
-      if (nativeRef.current.active) {
+      if (nativeRef.current.active || sessionRef.current || quickRef.current || schedulesRef.current.length > 0) {
         Blocker.getSessionTelemetry().then((log) => setLiveAttempts(log.attemptsCount));
       }
       refreshPermission().then((status) => {
@@ -1326,10 +1353,10 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
 
   // Plan changes (upgrade, expiry) re-evaluate shields and the native schedules.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || userLoading) return;
     reconcile();
     syncAllNativeSchedules();
-  }, [isPro, overFreeAppLimit, ready, reconcile, syncAllNativeSchedules]);
+  }, [isPro, overFreeAppLimit, ready, userLoading, reconcile, syncAllNativeSchedules]);
 
   // Schedule windows and quick-block ends are checked every 30 s while the app is open.
   useEffect(() => {
@@ -1370,7 +1397,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
 
   // Live attempt count while shields are up.
   useEffect(() => {
-    if (!native.active) return;
+    if (!native.active && !session && !shield.active) return;
     let alive = true;
     const poll = () =>
       Blocker.getSessionTelemetry().then((log) => {
@@ -1382,7 +1409,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       alive = false;
       clearInterval(id);
     };
-  }, [native.active, native.endAt]);
+  }, [native.active, native.endAt, session, shield.active]);
 
   const value = useMemo<BlockingContextValue>(
     () => ({
@@ -1392,7 +1419,7 @@ export function BlockingProvider({ children }: { children: React.ReactNode }) {
       permissionStatus,
       session,
       phase: session?.phase ?? 'idle',
-      attempts: (session?.carriedAttempts ?? 0) + (native.active ? liveAttempts : 0),
+      attempts: (session?.carriedAttempts ?? 0) + (native.active || !!session || shield.active ? liveAttempts : 0),
       quickBlock,
       schedules,
       shield,

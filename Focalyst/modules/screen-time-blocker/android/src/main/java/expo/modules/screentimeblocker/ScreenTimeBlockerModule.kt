@@ -8,26 +8,8 @@ import android.util.Log
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.records.Field
-import expo.modules.kotlin.records.Record
 import org.json.JSONObject
 import kotlin.math.roundToInt
-
-class SessionPhaseRecord : Record {
-  @Field var type: String = "focus"
-  @Field var startAt: Double = 0.0
-  @Field var endAt: Double = 0.0
-}
-
-class StartSessionConfigRecord : Record {
-  @Field var sessionId: String = ""
-  @Field var level: String = "firm"
-  @Field var endTimestamp: Double = 0.0
-  @Field var unblockOnBreaks: Boolean = false
-  @Field var phases: List<SessionPhaseRecord>? = null
-  /** Firm unlocks still available this session; JS tracks them across native restarts. */
-  @Field var unlocksLeft: Int? = null
-}
 
 /**
  * Android implementation of the shared ScreenTimeBlocker API: an AccessibilityService spots blocked
@@ -58,7 +40,8 @@ class ScreenTimeBlockerModule : Module() {
     AsyncFunction("requestAuthorization") {
       when {
         !AppUsageHelper.hasUsageAccess(context) -> openUsageAccess()
-        !AppUsageHelper.isAccessibilityServiceEnabled(context) -> openAccessibility()
+        !AppUsageHelper.hasOverlayPermission(context) && !AppUsageHelper.isAccessibilityServiceEnabled(context) ->
+          openOverlaySettings()
       }
       if (isAuthorized()) "approved" else "denied"
     }
@@ -72,9 +55,16 @@ class ScreenTimeBlockerModule : Module() {
     }
 
     AsyncFunction("getAndroidPermissionsStatus") {
+      val usageAccess = AppUsageHelper.hasUsageAccess(context)
+      val accessibilityEnabled = AppUsageHelper.isAccessibilityServiceEnabled(context)
+      val hasOverlay = AppUsageHelper.hasOverlayPermission(context)
+      val paymentSafeReady = usageAccess && hasOverlay
       mapOf(
-        "usageAccess" to AppUsageHelper.hasUsageAccess(context),
-        "accessibilityEnabled" to AppUsageHelper.isAccessibilityServiceEnabled(context),
+        "usageAccess" to usageAccess,
+        "accessibilityEnabled" to accessibilityEnabled,
+        "hasOverlayPermission" to hasOverlay,
+        "isPaymentSafeReady" to paymentSafeReady,
+        "canBlockApps" to (paymentSafeReady || accessibilityEnabled),
       )
     }
 
@@ -82,8 +72,26 @@ class ScreenTimeBlockerModule : Module() {
       openUsageAccess()
     }
 
+    AsyncFunction("openOverlaySettings") {
+      openOverlaySettings()
+    }
+
     AsyncFunction("openAccessibilitySettings") {
       openAccessibility()
+    }
+
+    AsyncFunction("getNativeBlockingState") {
+      val now = System.currentTimeMillis()
+      BlockerSharedPrefs.advanceIfNeeded(context, now)
+      val enforcement = BlockerSharedPrefs.activeEnforcement(context, now)
+      val session = BlockerSharedPrefs.session(context)
+      val active = enforcement != null
+      mapOf(
+        "active" to active,
+        "level" to enforcement?.level,
+        "endTimestamp" to (enforcement?.opensAt?.toDouble() ?: 0.0),
+        "sessionId" to if (active && session.isSessionActive) session.sessionId else null,
+      )
     }
 
     // MARK: Selection (the app picker itself is built in React Native on Android)
@@ -94,6 +102,7 @@ class ScreenTimeBlockerModule : Module() {
 
     AsyncFunction("setAndroidBlocklist") { packageNames: List<String> ->
       BlockerSharedPrefs.setBlockedPackages(context, packageNames)
+      Log.i(TAG, "setAndroidBlocklist: blockedCount=${packageNames.size}")
       summary(packageNames.toSet())
     }
 
@@ -120,22 +129,30 @@ class ScreenTimeBlockerModule : Module() {
 
     // MARK: Session blocking
 
-    AsyncFunction("startSessionBlocking") { config: StartSessionConfigRecord ->
-      val end = config.endTimestamp.toLong()
-      if (end <= System.currentTimeMillis()) return@AsyncFunction false
+    AsyncFunction("startSessionBlocking") { config: Map<String, Any?> ->
+      val sessionId = config.string("sessionId")
+      val level = config.string("level", "firm")
+      val end = config.long("endTimestamp")
+      if (end <= System.currentTimeMillis()) {
+        Log.i(TAG, "startSessionBlocking skipped: endTimestamp=$end is in the past")
+        return@AsyncFunction false
+      }
+      val unblockOnBreaks = config.boolean("unblockOnBreaks", false)
+      val phases = config.phases("phases")
+      val unlocksLeft = config.intOrNull("unlocksLeft")
       BlockerSharedPrefs.startSession(
         context,
-        sessionId = config.sessionId,
-        level = config.level,
+        sessionId = sessionId,
+        level = level,
         endTimestamp = end,
-        unblockOnBreaks = config.unblockOnBreaks,
-        phases = config.phases.orEmpty().map {
-          BlockerSharedPrefs.Phase(it.type, it.startAt.toLong(), it.endAt.toLong())
-        },
-        unlocksLeft = config.unlocksLeft,
+        unblockOnBreaks = unblockOnBreaks,
+        phases = phases,
+        unlocksLeft = unlocksLeft,
       )
-      FocusForegroundService.start(context)
-      true
+      val started = FocusForegroundService.start(context)
+      val blockedCount = BlockerSharedPrefs.blockedPackages(context).size
+      Log.i(TAG, "startSessionBlocking: sessionId=$sessionId level=$level blockedCount=$blockedCount serviceStarted=$started")
+      started
     }
 
     AsyncFunction("pauseSessionBlocking") {
@@ -157,12 +174,16 @@ class ScreenTimeBlockerModule : Module() {
 
     AsyncFunction("stopSessionBlocking") {
       val session = BlockerSharedPrefs.session(context)
-      if (!session.isSessionActive) return@AsyncFunction false
+      if (!session.isSessionActive) {
+        Log.i(TAG, "stopSessionBlocking: no active session")
+        return@AsyncFunction false
+      }
       if (System.currentTimeMillis() < session.sessionEndTimestamp) {
         BlockerSharedPrefs.updateLog(context) { it.put("interrupted", true) }
       }
       BlockerSharedPrefs.endSession(context)
       stopServiceIfIdle()
+      Log.i(TAG, "stopSessionBlocking: stopped level=${session.strictnessLevel} blockedCount=${BlockerSharedPrefs.blockedPackages(context).size}")
       true
     }
 
@@ -228,8 +249,10 @@ class ScreenTimeBlockerModule : Module() {
       val end = endTimestamp.toLong()
       if (end <= System.currentTimeMillis()) return@AsyncFunction false
       BlockerSharedPrefs.startQuickBlock(context, end, level)
-      FocusForegroundService.start(context)
-      true
+      val started = FocusForegroundService.start(context)
+      val blockedCount = BlockerSharedPrefs.blockedPackages(context).size
+      Log.i(TAG, "startQuickBlock: level=$level blockedCount=$blockedCount serviceStarted=$started")
+      started
     }
 
     AsyncFunction("stopQuickBlock") {
@@ -260,8 +283,31 @@ class ScreenTimeBlockerModule : Module() {
 
   // MARK: - Helpers
 
+  private fun Map<String, Any?>.string(key: String, default: String = ""): String =
+    (this[key] as? String) ?: default
+
+  private fun Map<String, Any?>.boolean(key: String, default: Boolean = false): Boolean =
+    (this[key] as? Boolean) ?: default
+
+  private fun Map<String, Any?>.long(key: String, default: Long = 0L): Long =
+    (this[key] as? Number)?.toLong() ?: default
+
+  private fun Map<String, Any?>.intOrNull(key: String): Int? =
+    (this[key] as? Number)?.toInt()
+
+  private fun Map<String, Any?>.phases(key: String): List<BlockerSharedPrefs.Phase> {
+    val raw = this[key] as? List<*> ?: return emptyList()
+    return raw.mapNotNull { item ->
+      val m = item as? Map<*, *> ?: return@mapNotNull null
+      val type = (m["type"] as? String) ?: "focus"
+      val startAt = (m["startAt"] as? Number)?.toLong() ?: 0L
+      val endAt = (m["endAt"] as? Number)?.toLong() ?: 0L
+      BlockerSharedPrefs.Phase(type, startAt, endAt)
+    }
+  }
+
   private fun isAuthorized(): Boolean =
-    AppUsageHelper.hasUsageAccess(context) && AppUsageHelper.isAccessibilityServiceEnabled(context)
+    AppUsageHelper.canBlockApps(context)
 
   private fun selection(mode: String): Set<String> =
     if (mode == "allowed") BlockerSharedPrefs.allowedPackages(context) else BlockerSharedPrefs.blockedPackages(context)
@@ -314,6 +360,18 @@ class ScreenTimeBlockerModule : Module() {
   private fun openUsageAccess() {
     val perApp = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
     if (!startActivitySafely(perApp)) startActivitySafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+  }
+
+  private fun openOverlaySettings() {
+    val pkgUri = Uri.parse("package:${context.packageName}")
+    val overlayIntent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+      Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+    }
+    if (!startActivitySafely(overlayIntent)) {
+      startActivitySafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri))
+    }
   }
 
   private fun openAccessibility() {

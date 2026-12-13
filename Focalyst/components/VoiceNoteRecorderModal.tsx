@@ -10,9 +10,8 @@ import {
   useColorScheme,
   ActivityIndicator,
   ScrollView,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -23,7 +22,7 @@ import Svg, {
   Rect,
   Path,
 } from 'react-native-svg';
-import { useColumnStyle } from '../src/layout/adaptive';
+import { useAdaptiveLayout, useColumnStyle } from '../src/layout/adaptive';
 import { useVoiceNoteRecorder } from '../src/services/VoiceNoteContext';
 
 const UPCOMING_DOT_COUNT = 17;
@@ -154,13 +153,13 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({ 
   const colorScheme = useColorScheme();
   const isDark = propDarkMode !== undefined ? propDarkMode : colorScheme !== 'light';
   const column = useColumnStyle();
-  const insets = useSafeAreaInsets();
-  const screenHeight = Dimensions.get('window').height;
-  const heroHeight = Math.round(screenHeight * 0.45);
-  const [heroSize, setHeroSize] = React.useState({
-    width: Dimensions.get('window').width,
-    height: heroHeight,
-  });
+  const { height: windowHeight } = useWindowDimensions();
+  const { insets, contentWidth } = useAdaptiveLayout();
+  const heroHeight = Math.round(windowHeight * 0.45);
+  const [measuredHeroSize, setMeasuredHeroSize] = React.useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const scrollViewRef = useRef<ScrollView>(null);
 
   if (!visible) return null;
@@ -183,15 +182,20 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({ 
     return `${mins}:${secs}`;
   };
 
-  const heroW = Math.max(heroSize.width, 1);
-  const heroH = Math.max(heroSize.height, 64);
+  const fallbackHeroWidth = Math.max(contentWidth - 28, 1);
+  const heroW = Math.max(measuredHeroSize?.width ?? fallbackHeroWidth, 1);
+  const heroH = Math.max(measuredHeroSize?.height ?? heroHeight, 64);
 
   return (
     <Modal animationType="slide" presentationStyle="fullScreen" visible={visible}>
       <View
         style={[
           styles.screenCanvas,
-          { backgroundColor: isDark ? '#06080F' : '#F3F6FB' },
+          {
+            backgroundColor: isDark ? '#06080F' : '#F3F6FB',
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
         ]}
       >
         <View style={[styles.container, column]}>
@@ -199,11 +203,14 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({ 
           <View
             onLayout={(e) => {
               const { width, height } = e.nativeEvent.layout;
-              if (
-                Math.abs(width - heroSize.width) > 1 ||
-                Math.abs(height - heroSize.height) > 1
-              ) {
-                setHeroSize({ width, height });
+              if (width > 0 && height > 0) {
+                setMeasuredHeroSize((prev) =>
+                  prev &&
+                  Math.abs(prev.width - width) <= 1 &&
+                  Math.abs(prev.height - height) <= 1
+                    ? prev
+                    : { width, height }
+                );
               }
             }}
             style={[

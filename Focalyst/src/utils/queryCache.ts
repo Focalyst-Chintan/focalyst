@@ -181,11 +181,11 @@ class QueryCacheManager {
     }
   }
 
-  clearAll(): void {
+  clearAll(): Promise<void> {
     this.cache.clear();
     this.inFlight.clear();
     this.hydratedUsers.clear();
-    AsyncStorage.getAllKeys()
+    return AsyncStorage.getAllKeys()
       .then((keys) => {
         const snapKeys = keys.filter((k) => k.startsWith(SNAPSHOT_PREFIX));
         if (snapKeys.length > 0) {

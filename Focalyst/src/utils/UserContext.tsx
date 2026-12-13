@@ -27,8 +27,13 @@ interface UserContextType {
   profile: UserProfile | null;
   loading: boolean;
   refreshProfile: () => Promise<UserProfile | null>;
+  syncPlanFromRow: (plan: string | null | undefined, planExpiresAt?: string | null) => void;
   signOut: () => Promise<void>;
 }
+
+const PROFILE_FETCH_TIMEOUT_MS = 14000;
+const PROFILE_RETRY_DELAY_MS = 1500;
+const FOREGROUND_PRO_THROTTLE_MS = 60 * 1000;
 
 const BOOT_USER_KEY = '@focalyst_boot_user_v1';
 
@@ -69,6 +74,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   const isFetchingProfileRef = React.useRef<string | null>(null);
   const lastFetchedProfileRef = React.useRef<{ userId: string; profile: UserProfile; lastFetchedAt: number } | null>(null);
+  const lastForegroundRefreshRef = React.useRef<number>(0);
 
   // Helper to persist boot snapshot
   const persistBootSnapshot = React.useCallback(async (u: any, p: UserProfile | null) => {
@@ -93,7 +99,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const clearUserLocalData = React.useCallback(async () => {
     lastFetchedProfileRef.current = null;
     await clearBootSnapshot();
-    queryCache.clearAll();
+    await queryCache.clearAll();
     try {
       const keys = await AsyncStorage.getAllKeys();
       const userKeys = keys.filter((k) => USER_SCOPED_KEY_PREFIXES.some((p) => k.startsWith(p)));
@@ -105,7 +111,12 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     DeviceEventEmitter.emit(BLOCKING_HISTORY_UPDATED);
   }, [clearBootSnapshot]);
 
-  const fetchUserProfile = React.useCallback(async (userId: string, currentUser?: any, forceRefresh = false): Promise<UserProfile | null> => {
+  const fetchUserProfile = React.useCallback(async (
+    userId: string,
+    currentUser?: any,
+    forceRefresh = false,
+    retryAttempt = 0
+  ): Promise<UserProfile | null> => {
     if (!userId) return null;
     const now = Date.now();
     if (
@@ -121,18 +132,29 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     if (isFetchingProfileRef.current === userId) return null;
     isFetchingProfileRef.current = userId;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let shouldRetry = false;
 
     try {
-      const { data, error } = await supabase
+      const queryPromise = supabase
         .from('users')
         .select('id, email, full_name, plan, plan_expires_at, ai_message_count, last_message_date, onboarding_done, total_xp, current_level, current_title')
         .eq('id', userId)
-        .abortSignal(controller.signal)
         .maybeSingle();
 
-      if (!error && data) {
+      const timeoutPromise = new Promise<{ data: null; error: { message: string } }>((resolve) => {
+        timeoutId = setTimeout(
+          () => resolve({ data: null, error: { message: `Profile fetch timed out after ${PROFILE_FETCH_TIMEOUT_MS}ms` } }),
+          PROFILE_FETCH_TIMEOUT_MS
+        );
+      });
+
+      const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
+
+      if (error) {
+        console.error('[UserContext] Supabase profile fetch error:', error);
+        shouldRetry = retryAttempt === 0;
+      } else if (data) {
         // The user switched accounts while this request was in flight: drop it.
         if (userRef.current?.id && userRef.current.id !== userId) return null;
         const rawPlan = data.plan || 'free';
@@ -152,6 +174,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           current_title: data.current_title || 'Ignition',
         };
         lastFetchedProfileRef.current = { userId, profile: uProfile, lastFetchedAt: Date.now() };
+        profileRef.current = uProfile;
         setProfile(uProfile);
         // Silently update boot snapshot
         const activeUser = currentUser || userRef.current;
@@ -159,15 +182,58 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           void persistBootSnapshot(activeUser, uProfile);
         }
         return uProfile;
+      } else {
+        shouldRetry = retryAttempt === 0;
       }
     } catch (err) {
-      console.warn('[UserContext] Background profile fetch timed out or failed:', err);
+      console.error('[UserContext] Background profile fetch threw error:', err);
+      shouldRetry = retryAttempt === 0;
     } finally {
-      clearTimeout(timeoutId);
+      if (timeoutId) clearTimeout(timeoutId);
       isFetchingProfileRef.current = null;
+    }
+
+    if (shouldRetry) {
+      await new Promise((resolve) => setTimeout(resolve, PROFILE_RETRY_DELAY_MS));
+      if (userRef.current?.id === userId) {
+        return fetchUserProfile(userId, currentUser, true, retryAttempt + 1);
+      }
     }
     return null;
   }, [persistBootSnapshot]);
+
+  const syncPlanFromRow = React.useCallback((
+    plan: string | null | undefined,
+    planExpiresAt?: string | null
+  ) => {
+    const activeUser = userRef.current;
+    if (!activeUser?.id) return;
+
+    const rawPlan = plan || 'free';
+    const nextExpiresAt = planExpiresAt ?? null;
+    const nextIsPro = isProPlan(rawPlan, nextExpiresAt);
+    const currentProfile = profileRef.current;
+
+    if (!currentProfile || currentProfile.id !== activeUser.id) {
+      void fetchUserProfile(activeUser.id, activeUser, true);
+      return;
+    }
+
+    const updatedProfile: UserProfile = {
+      ...currentProfile,
+      plan: rawPlan,
+      plan_expires_at: nextExpiresAt,
+      isPro: nextIsPro,
+    };
+    profileRef.current = updatedProfile;
+    lastFetchedProfileRef.current = {
+      userId: activeUser.id,
+      profile: updatedProfile,
+      lastFetchedAt: Date.now(),
+    };
+    setProfile(updatedProfile);
+    void persistBootSnapshot(activeUser, updatedProfile);
+  }, [fetchUserProfile, persistBootSnapshot]);
 
   const refreshProfile = React.useCallback(async (): Promise<UserProfile | null> => {
     try {
@@ -282,6 +348,15 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
       if (nextAppState === 'active' && isMounted) {
         setLoading(false);
+        const activeUser = userRef.current;
+        if (activeUser?.id) {
+          const now = Date.now();
+          const isCurrentlyPro = Boolean(profileRef.current?.isPro);
+          if (!isCurrentlyPro || now - lastForegroundRefreshRef.current >= FOREGROUND_PRO_THROTTLE_MS) {
+            lastForegroundRefreshRef.current = now;
+            void fetchUserProfile(activeUser.id, activeUser, true);
+          }
+        }
       }
     };
 
@@ -307,17 +382,27 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         const switched = !!previousUserId && previousUserId !== nextSession.user.id;
         if (switched) await clearUserLocalData();
 
+        const isFreshSignIn = event === 'SIGNED_IN';
+        const shouldForceRefresh =
+          isFreshSignIn || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED';
+
         userRef.current = nextSession.user;
         setUser(nextSession.user);
-        // Never pair the new user with another account's profile, in memory or on disk.
-        const keptProfile = profileRef.current?.id === nextSession.user.id ? profileRef.current : null;
+        // Never pair the new user with another account's profile, and never preserve a stale free snapshot on fresh sign-in.
+        const keptProfile =
+          !isFreshSignIn && profileRef.current?.id === nextSession.user.id
+            ? profileRef.current
+            : null;
+        if (isFreshSignIn) {
+          lastFetchedProfileRef.current = null;
+        }
         if (!keptProfile) {
           profileRef.current = null;
           setProfile(null);
         }
         void persistBootSnapshot(nextSession.user, keptProfile);
         await queryCache.hydrateUserSnapshots(nextSession.user.id);
-        void fetchUserProfile(nextSession.user.id, nextSession.user);
+        void fetchUserProfile(nextSession.user.id, nextSession.user, shouldForceRefresh);
       }
     });
 
@@ -345,7 +430,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, [clearUserLocalData]);
 
   return (
-    <UserContext.Provider value={{ user, profile, loading, refreshProfile, signOut }}>
+    <UserContext.Provider value={{ user, profile, loading, refreshProfile, syncPlanFromRow, signOut }}>
       {children}
     </UserContext.Provider>
   );

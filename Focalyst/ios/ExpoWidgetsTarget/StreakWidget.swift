@@ -15,7 +15,7 @@ struct StreakWidget: Widget {
     }
     .configurationDisplayName("Habit Streak")
     .description("Track your active streak and total habit days.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

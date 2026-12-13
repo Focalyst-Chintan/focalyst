@@ -18,7 +18,7 @@ struct PomodoroWidget: Widget {
     }
     .configurationDisplayName("Focus Timer")
     .description("Quick-start and track your Pomodoro focus sessions.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

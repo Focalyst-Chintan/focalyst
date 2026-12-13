@@ -14,6 +14,8 @@ const HeatmapWidget = (rawProps: HeatmapWidgetProps, env?: WidgetEnv) => {
   };
   const preset = props.preset ?? 'cobalt';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
+  const isLarge = env?.widgetFamily === 'systemLarge';
+  const isExtraLarge = env?.widgetFamily === 'systemExtraLarge';
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, alpha: number) => `rgba(${rgb}, ${alpha})`;
@@ -85,16 +87,14 @@ const HeatmapWidget = (rawProps: HeatmapWidgetProps, env?: WidgetEnv) => {
 
   const rows = [0, 1, 2, 3, 4];
   const cols = [0, 1, 2, 3, 4, 5, 6];
-  // The fixed 13.5pt grid with default stack spacing (~165 x 170pt overall) is larger than a small
-  // widget on smaller iPhones (148pt), so it was centred and clipped on every edge. Cells now share
-  // the space left under the header: flexible slots, square cells, a fixed 3pt gap, and a grid kept
-  // at the 7:5 shape (cell 14 + gap 3) so horizontal and vertical gaps stay equal. Grid is centred.
-  const gap = 3;
-  const gridRatio = (7 * 14 + 6 * gap) / (5 * 14 + 4 * gap);
+  const gap = isExtraLarge ? 7 : isLarge ? 5 : 3;
+  const cellRef = isExtraLarge ? 28 : isLarge ? 22 : 14;
+  const gridRatio = (7 * cellRef + 6 * gap) / (5 * cellRef + 4 * gap);
+  const cellRadius = isExtraLarge ? 6 : isLarge ? 5 : 3.5;
   const fill = 1000; // "as large as offered": Infinity does not survive the JSON bridge
 
   return (
-    <VStack spacing={8} modifiers={[padding({ all: 11 })]}>
+    <VStack spacing={isExtraLarge ? 14 : isLarge ? 10 : 8} modifiers={[padding({ all: isExtraLarge ? 18 : isLarge ? 14 : 11 })]}>
       <Button
         target={`heatmap-toggle-${activeHabitId}`}
         modifiers={[buttonStyle('plain')]}
@@ -155,10 +155,10 @@ const HeatmapWidget = (rawProps: HeatmapWidgetProps, env?: WidgetEnv) => {
           };
         }}
       >
-        <HStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(p.pill), cornerRadius(8)]}>
+        <HStack modifiers={[padding({ horizontal: isExtraLarge || isLarge ? 12 : 8, vertical: isExtraLarge || isLarge ? 8 : 5 }), background(p.pill), cornerRadius(10)]}>
           <Text
             modifiers={[
-              font({ size: 12, weight: 'bold' }),
+              font({ size: isExtraLarge ? 16 : isLarge ? 14 : 12, weight: 'bold' }),
               foregroundStyle(p.text),
               lineLimit(1),
               truncationMode('tail'),
@@ -167,7 +167,7 @@ const HeatmapWidget = (rawProps: HeatmapWidgetProps, env?: WidgetEnv) => {
             {`${displayHabitName}`}
           </Text>
           <Spacer minLength={4} />
-          <Text modifiers={[font({ size: 11, weight: 'semibold' }), foregroundStyle(p.secondaryText)]}>
+          <Text modifiers={[font({ size: isExtraLarge ? 14 : isLarge ? 13 : 11, weight: 'semibold' }), foregroundStyle(p.secondaryText)]}>
             {`${Math.max(0, Math.floor(Number(displayTotalDays) || 0))}d`}
           </Text>
         </HStack>
@@ -189,7 +189,7 @@ const HeatmapWidget = (rawProps: HeatmapWidgetProps, env?: WidgetEnv) => {
                       frame({ minWidth: 4, maxWidth: fill, minHeight: 4, maxHeight: fill }),
                       aspectRatio({ ratio: 1, contentMode: 'fit' }),
                       background(p.heat[lvl]),
-                      cornerRadius(3.5),
+                      cornerRadius(cellRadius),
                       ...(lvl > 0 ? accentable : []),
                     ]}
                   >

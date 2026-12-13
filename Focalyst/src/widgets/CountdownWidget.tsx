@@ -16,6 +16,7 @@ const CountdownWidget = (rawProps: CountdownWidgetProps, env?: WidgetEnv) => {
   };
   const preset = props.preset ?? 'emerald';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
+  const isLarge = env?.widgetFamily === 'systemLarge';
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, alpha: number) => `rgba(${rgb}, ${alpha})`;
@@ -70,16 +71,16 @@ const CountdownWidget = (rawProps: CountdownWidgetProps, env?: WidgetEnv) => {
   ];
 
   return (
-    <VStack modifiers={[padding({ all: 10 })]}>
-      <VStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(p.pill), cornerRadius(8)]}>
+    <VStack modifiers={[padding({ all: isLarge ? 18 : 10 })]}>
+      <VStack modifiers={[padding({ horizontal: isLarge ? 14 : 8, vertical: isLarge ? 10 : 5 }), background(p.pill), cornerRadius(isLarge ? 12 : 8)]}>
         <HStack>
-          <Text modifiers={[font({ size: 10, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
+          <Text modifiers={[font({ size: isLarge ? 13 : 10, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
             {titleText}
           </Text>
           <Spacer />
         </HStack>
         <HStack>
-          <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.text)]}>
+          <Text modifiers={[font({ size: isLarge ? 22 : 13, weight: 'bold' }), foregroundStyle(p.text)]}>
             {`${whole(props.daysLeft)} days left`}
           </Text>
           <Spacer />
@@ -88,20 +89,20 @@ const CountdownWidget = (rawProps: CountdownWidgetProps, env?: WidgetEnv) => {
 
       <Spacer />
 
-      <HStack>
+      <HStack spacing={isLarge ? 12 : 6}>
         {units.map((u) => (
           <VStack
             key={u.label}
             modifiers={[
-              frame({ width: 38, height: 34 }),
+              frame({ width: isLarge ? 82 : 38, height: isLarge ? 74 : 34 }),
               background(p.pill),
-              cornerRadius(7),
+              cornerRadius(isLarge ? 14 : 7),
             ]}
           >
-            <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.text), ...accentable]}>
+            <Text modifiers={[font({ size: isLarge ? 28 : 13, weight: 'bold' }), foregroundStyle(p.text), ...accentable]}>
               {u.value}
             </Text>
-            <Text modifiers={[font({ size: 7, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
+            <Text modifiers={[font({ size: isLarge ? 11 : 7, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
               {u.label}
             </Text>
           </VStack>
@@ -112,8 +113,8 @@ const CountdownWidget = (rawProps: CountdownWidgetProps, env?: WidgetEnv) => {
 
       <HStack>
         <Spacer />
-        <HStack modifiers={[padding({ horizontal: 7, vertical: 2.5 }), background(p.pill), cornerRadius(6)]}>
-          <Text modifiers={[font({ size: 9, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
+        <HStack modifiers={[padding({ horizontal: isLarge ? 12 : 7, vertical: isLarge ? 5 : 2.5 }), background(p.pill), cornerRadius(isLarge ? 9 : 6)]}>
+          <Text modifiers={[font({ size: isLarge ? 12 : 9, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
             {props.targetDateLabel}
           </Text>
         </HStack>

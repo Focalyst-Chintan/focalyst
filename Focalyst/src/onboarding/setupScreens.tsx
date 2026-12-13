@@ -570,8 +570,6 @@ function Blocking({ answers, update, goNext }: ScreenProps) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
-  const apps = namedApps(answers);
-  const appsText = apps.length > 0 ? joinWithAnd(apps) : 'distracting apps';
   const strong = `${LEVELS.firm.label} and ${LEVELS.locked.label}`;
 
   // The existing setup: Screen Time permission, then the app picker, with Gentle selected.
@@ -614,25 +612,24 @@ function Blocking({ answers, update, goNext }: ScreenProps) {
     <StepLayout
       centered
       footer={
-        <>
-          {Platform.OS === 'ios' ? (
-            <PrimaryButton label={busy ? 'Setting up…' : 'Set up blocking'} onPress={setUp} disabled={busy} />
-          ) : null}
-          <GhostButton
-            label="Set up later"
+        Platform.OS === 'ios' ? (
+          <PrimaryButton label={busy ? 'Continuing…' : 'Continue'} onPress={setUp} disabled={busy} />
+        ) : (
+          <PrimaryButton
+            label="Continue"
             onPress={() => {
               if (answers.blocking_set_up === undefined) update({ blocking_set_up: false });
               goNext();
             }}
           />
-        </>
+        )
       }
     >
       <PrimerHeader
         icon={ShieldCheck}
         title="Block distractions while you focus."
         lines={[
-          `During focus sessions, ${appsText} get a calm pause screen.`,
+          'During focus sessions, distracting apps get a calm pause screen.',
           `${LEVELS.gentle.label} mode is free.`,
           <View key="strong" style={styles.proLine}>
             <Text style={[styles.primerLike, { color: t.ink2, flexShrink: 1 }]}>

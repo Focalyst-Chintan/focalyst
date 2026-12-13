@@ -34,6 +34,10 @@ class ShieldActionExtension: ShieldActionDelegate {
     webToken: Data?,
     _ completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
+    // Record an attempt when the user interacts with the shield (covers iOS cached shield UIs
+    // where ShieldConfigurationDataSource isn't re-invoked on repeat blocked-app launches).
+    SharedStorage.recordAttempt(appId: nil)
+
     guard action == .secondaryButtonPressed else {
       completionHandler(.close)
       return

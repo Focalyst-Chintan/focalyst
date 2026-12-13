@@ -20,6 +20,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
+import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Markdown from 'react-native-markdown-display';
 import { RichEditor, RichToolbar, actions } from 'react-native-pell-rich-editor';
@@ -28,6 +30,13 @@ import NetInfo from '@react-native-community/netinfo';
 import { processTranscriptWithAI } from '../../services/voiceNoteAI';
 import { ContentColumn } from '../../src/layout/adaptive';
 import { escapeHtml, markdownToHtml } from '../../src/utils/markdownToHtml';
+import { queryCache } from '../../src/utils/queryCache';
+import { getLocalYYYYMMDD } from '../../components/plan/TaskForm';
+import {
+  parseVoiceNoteSummary,
+  normalizeActionItemKey,
+  type VoiceNoteActionItem,
+} from '../../src/utils/voiceNoteActionItems';
 
 function cleanContent(text: string): string {
   if (!text) return '';
@@ -199,6 +208,7 @@ const HIGHLIGHT_SWATCHES = [
 ];
 
 const PRESET_COLORS = ['#000000', '#FF3B30', '#007AFF', '#34C759', '#FFCC00', '#FF9500', '#AF52DE'];
+const ADDED_ACTIONS_STORAGE_KEY = '@focalyst_voice_note_added_actions_v1';
 
 interface Note {
   id: string;
@@ -231,6 +241,15 @@ export default function NoteDetailScreen() {
   const [activeTab, setActiveTab] = useState<'summary' | 'transcript'>('summary');
   const [isRegenerating, setIsRegenerating] = useState(false);
 
+  // Voice action-item -> To-Do state
+  const [addedActionKeys, setAddedActionKeys] = useState<string[]>([]);
+  const [todayTaskKeys, setTodayTaskKeys] = useState<string[]>([]);
+  const [addingActionKeys, setAddingActionKeys] = useState<Record<string, boolean>>({});
+  const [isAddingAll, setIsAddingAll] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const addingKeysRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [isDarkMode, setIsDarkMode] = useState(true);
 
   // ─── Save status indicator ──────────────────────────────────────────────
@@ -241,6 +260,80 @@ export default function NoteDetailScreen() {
 
   // ─── Draft key for AsyncStorage ─────────────────────────────────────────
   const draftKey = `@note_draft_${id}`;
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(message);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Load persisted added action keys & today's active tasks for duplicate prevention
+  const loadAddedAndTodayTasks = useCallback(async () => {
+    const noteIdStr = id ? String(id) : '';
+    if (!noteIdStr || noteIdStr === 'new') return;
+
+    try {
+      const raw = await AsyncStorage.getItem(ADDED_ACTIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, string[]>;
+        if (Array.isArray(parsed?.[noteIdStr])) {
+          setAddedActionKeys(parsed[noteIdStr]);
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+
+    try {
+      const todayYMD = getLocalYYYYMMDD();
+      const { data: { session } } = await supabase.auth.getSession();
+      const activeUserId = session?.user?.id;
+      if (!activeUserId) {
+        const cached = queryCache.getSync<any[]>('user:guest:tasks') || [];
+        const keys = cached
+          .filter((t) => !t.is_completed && (!t.due_date || t.due_date <= todayYMD) && t.title)
+          .map((t) => normalizeActionItemKey(String(t.title)))
+          .filter(Boolean);
+        setTodayTaskKeys(keys);
+        return;
+      }
+
+      const { data: tasksData } = await supabase
+        .from('tasks')
+        .select('title, due_date, is_completed')
+        .eq('user_id', activeUserId)
+        .eq('is_completed', false);
+
+      if (Array.isArray(tasksData)) {
+        const keys = tasksData
+          .filter((t) => (!t.due_date || t.due_date <= todayYMD) && t.title)
+          .map((t) => normalizeActionItemKey(String(t.title)))
+          .filter(Boolean);
+        setTodayTaskKeys(keys);
+      }
+    } catch {
+      // Ignore task lookup failures
+    }
+  }, [id]);
+
+  useEffect(() => {
+    loadAddedAndTodayTasks();
+    const sub = DeviceEventEmitter.addListener('refreshPlanData', loadAddedAndTodayTasks);
+    return () => sub.remove();
+  }, [loadAddedAndTodayTasks]);
 
   useEffect(() => {
     const checkTheme = async () => {
@@ -525,7 +618,10 @@ export default function NoteDetailScreen() {
 
     setIsRegenerating(true);
     try {
-      const result = await processTranscriptWithAI(sourceTranscript);
+      const result = await processTranscriptWithAI(sourceTranscript, {
+        previousSummary: noteContent,
+        isRegenerate: true,
+      });
       if (result.summarizationError) {
         Alert.alert('Regeneration Failed', result.summarizationError);
         return;
@@ -533,15 +629,14 @@ export default function NoteDetailScreen() {
 
       const nextTitle = result.title || noteTitle || 'Voice Note';
       const nextSummary = result.summary || noteContent;
-      const nextTranscript = result.cleanedTranscript || note.transcript || sourceTranscript;
+      const updatedAt = new Date().toISOString();
 
       const { error } = await supabase
         .from('notes')
         .update({
           title: nextTitle,
           content: nextSummary,
-          transcript: nextTranscript,
-          updated_at: new Date().toISOString(),
+          updated_at: updatedAt,
         })
         .eq('id', note.id);
 
@@ -551,9 +646,29 @@ export default function NoteDetailScreen() {
       setNoteContent(nextSummary);
       setNote((prev) =>
         prev
-          ? { ...prev, title: nextTitle, content: nextSummary, transcript: nextTranscript }
+          ? { ...prev, title: nextTitle, content: nextSummary, updated_at: updatedAt }
           : null
       );
+
+      // Prune persisted added action keys to only those still present in the regenerated summary
+      const nextSegments = parseVoiceNoteSummary(cleanContent(nextSummary));
+      const validKeys = new Set(
+        nextSegments
+          .filter((seg): seg is Extract<typeof seg, { type: 'action_items' }> => seg.type === 'action_items')
+          .flatMap((seg) => seg.items.map((item) => item.key))
+      );
+      setAddedActionKeys((prev) => {
+        const filtered = prev.filter((k) => validKeys.has(k));
+        AsyncStorage.getItem(ADDED_ACTIONS_STORAGE_KEY)
+          .then((raw) => {
+            const map = raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+            map[String(note.id)] = filtered;
+            return AsyncStorage.setItem(ADDED_ACTIONS_STORAGE_KEY, JSON.stringify(map));
+          })
+          .catch(() => {});
+        return filtered;
+      });
+
       DeviceEventEmitter.emit('notes:changed');
     } catch (err: any) {
       Alert.alert('Regeneration Failed', err?.message || 'Could not regenerate summary.');
@@ -650,6 +765,171 @@ export default function NoteDetailScreen() {
     return <Text style={[styles.saveStatusText, { color }]}>{text}</Text>;
   };
 
+  const isVoice = note?.note_type === 'voice';
+
+  const summarySegments = useMemo(
+    () => (isVoice ? parseVoiceNoteSummary(cleanContent(noteContent)) : []),
+    [isVoice, noteContent]
+  );
+
+  const addedKeySet = useMemo(
+    () => new Set([...addedActionKeys, ...todayTaskKeys]),
+    [addedActionKeys, todayTaskKeys]
+  );
+
+  const persistAddedKeys = useCallback(
+    async (newKeys: string[]) => {
+      if (!note?.id || newKeys.length === 0) return;
+      const noteIdStr = String(note.id);
+      setAddedActionKeys((prev) => {
+        const merged = Array.from(new Set([...prev, ...newKeys]));
+        AsyncStorage.getItem(ADDED_ACTIONS_STORAGE_KEY)
+          .then((raw) => {
+            const map = raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+            map[noteIdStr] = merged;
+            return AsyncStorage.setItem(ADDED_ACTIONS_STORAGE_KEY, JSON.stringify(map));
+          })
+          .catch(() => {});
+        return merged;
+      });
+      setTodayTaskKeys((prev) => Array.from(new Set([...prev, ...newKeys])));
+    },
+    [note?.id]
+  );
+
+  const createTodoFromActionItem = useCallback(async (item: VoiceNoteActionItem): Promise<boolean> => {
+    const todayYMD = getLocalYYYYMMDD();
+    const { data: { session } } = await supabase.auth.getSession();
+    const activeUserId = session?.user?.id;
+
+    if (!activeUserId) {
+      const cacheKey = 'user:guest:tasks';
+      const localTask = {
+        id: Crypto.randomUUID(),
+        user_id: 'guest',
+        title: item.taskTitle,
+        priority: 'medium',
+        tags: [],
+        due_date: todayYMD,
+        is_completed: false,
+        position: 0,
+        created_at: new Date().toISOString(),
+      };
+      const existing = queryCache.getSync<any[]>(cacheKey) || [];
+      queryCache.setSync(cacheKey, [localTask, ...existing]);
+      return true;
+    }
+
+    const payload = {
+      id: Crypto.randomUUID(),
+      user_id: activeUserId,
+      title: item.taskTitle,
+      priority: 'medium',
+      tags: [],
+      due_date: todayYMD,
+      is_completed: false,
+      position: 0,
+    };
+
+    const { error } = await supabase
+      .from('tasks')
+      .insert([payload])
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === '42501' || error.message?.toLowerCase().includes('row-level security')) {
+        const cacheKey = `user:${activeUserId}:tasks`;
+        const existing = queryCache.getSync<any[]>(cacheKey) || [];
+        queryCache.setSync(cacheKey, [{ ...payload, created_at: new Date().toISOString() }, ...existing]);
+      } else {
+        throw error;
+      }
+    }
+
+    queryCache.invalidatePrefix(`user:${activeUserId}:tasks`);
+    queryCache.invalidatePrefix(`user:${activeUserId}:insights`);
+    queryCache.invalidatePrefix('user:');
+    return true;
+  }, []);
+
+  const handleAddActionItem = useCallback(
+    async (item: VoiceNoteActionItem) => {
+      if (addedKeySet.has(item.key) || addingKeysRef.current.has(item.key) || isAddingAll) {
+        return;
+      }
+
+      addingKeysRef.current.add(item.key);
+      setAddingActionKeys((prev) => ({ ...prev, [item.key]: true }));
+
+      try {
+        await createTodoFromActionItem(item);
+        await persistAddedKeys([item.key]);
+        DeviceEventEmitter.emit('refreshPlanData');
+        DeviceEventEmitter.emit('refreshTasks');
+        try {
+          Haptics.impactAsync?.(Haptics.ImpactFeedbackStyle.Light);
+        } catch {
+          // Ignore if haptics unavailable
+        }
+        showToast(`Added "${item.taskTitle}" to To-Do`);
+      } catch (err: any) {
+        Alert.alert('Could Not Add Task', err?.message || 'Failed to add action item to To-Do.');
+      } finally {
+        addingKeysRef.current.delete(item.key);
+        setAddingActionKeys((prev) => {
+          const next = { ...prev };
+          delete next[item.key];
+          return next;
+        });
+      }
+    },
+    [addedKeySet, isAddingAll, createTodoFromActionItem, persistAddedKeys, showToast]
+  );
+
+  const handleAddAllActionItems = useCallback(
+    async (items: VoiceNoteActionItem[]) => {
+      if (isAddingAll) return;
+      const pending = items.filter(
+        (item) => !addedKeySet.has(item.key) && !addingKeysRef.current.has(item.key)
+      );
+      if (pending.length === 0) return;
+
+      setIsAddingAll(true);
+      pending.forEach((item) => addingKeysRef.current.add(item.key));
+
+      const succeededKeys: string[] = [];
+      try {
+        for (const item of pending) {
+          await createTodoFromActionItem(item);
+          succeededKeys.push(item.key);
+        }
+        if (succeededKeys.length > 0) {
+          await persistAddedKeys(succeededKeys);
+          DeviceEventEmitter.emit('refreshPlanData');
+          DeviceEventEmitter.emit('refreshTasks');
+          try {
+            Haptics.impactAsync?.(Haptics.ImpactFeedbackStyle.Light);
+          } catch {
+            // Ignore if haptics unavailable
+          }
+          showToast(`Added ${succeededKeys.length} task${succeededKeys.length === 1 ? '' : 's'} to Today`);
+        }
+      } catch (err: any) {
+        if (succeededKeys.length > 0) {
+          await persistAddedKeys(succeededKeys);
+          DeviceEventEmitter.emit('refreshPlanData');
+          DeviceEventEmitter.emit('refreshTasks');
+        }
+        Alert.alert('Could Not Add All Tasks', err?.message || 'Some action items could not be added.');
+      } finally {
+        pending.forEach((item) => addingKeysRef.current.delete(item.key));
+        setIsAddingAll(false);
+      }
+    },
+    [isAddingAll, addedKeySet, createTodoFromActionItem, persistAddedKeys, showToast]
+  );
+
   if (loading) {
     return (
       <View style={[styles.loadingContainer, isDarkMode && { backgroundColor: '#0B1021' }]}>
@@ -660,8 +940,6 @@ export default function NoteDetailScreen() {
   }
 
   if (!note) return null;
-
-  const isVoice = note.note_type === 'voice';
 
   // Rich editor custom CSS for dark mode / light mode
   const editorCSS = isDarkMode
@@ -802,9 +1080,134 @@ export default function NoteDetailScreen() {
           {/* Content */}
           <ScrollView contentContainerStyle={styles.contentScroll} showsVerticalScrollIndicator={false}>
             {activeTab === 'summary' ? (
-              <Markdown style={getMarkdownStyles(isDarkMode)}>
-                {cleanContent(noteContent) || '*No AI summary available.*'}
-              </Markdown>
+              summarySegments.length === 0 ? (
+                <Markdown style={getMarkdownStyles(isDarkMode)}>
+                  {'*No AI summary available.*'}
+                </Markdown>
+              ) : (
+                <View>
+                  {summarySegments.map((segment, segIdx) => {
+                    if (segment.type === 'markdown') {
+                      return (
+                        <Markdown key={`md-${segIdx}`} style={getMarkdownStyles(isDarkMode)}>
+                          {segment.content}
+                        </Markdown>
+                      );
+                    }
+
+                    const unaddedCount = segment.items.filter((it) => !addedKeySet.has(it.key)).length;
+
+                    return (
+                      <View key={`actions-${segIdx}`} style={styles.actionItemsSection}>
+                        <View style={styles.actionItemsHeaderRow}>
+                          <Text
+                            style={[
+                              styles.actionItemsHeading,
+                              { color: isDarkMode ? '#ffffff' : '#0f172a' },
+                            ]}
+                          >
+                            {segment.heading}
+                          </Text>
+
+                          {unaddedCount >= 2 && (
+                            <TouchableOpacity
+                              style={[
+                                styles.addAllPill,
+                                {
+                                  backgroundColor: isDarkMode ? 'rgba(25, 81, 252, 0.16)' : 'rgba(25, 81, 252, 0.1)',
+                                  borderColor: 'rgba(25, 81, 252, 0.35)',
+                                },
+                                isAddingAll && { opacity: 0.6 },
+                              ]}
+                              onPress={() => handleAddAllActionItems(segment.items)}
+                              disabled={isAddingAll}
+                              activeOpacity={0.75}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              {isAddingAll ? (
+                                <ActivityIndicator size="small" color="#1951fc" />
+                              ) : (
+                                <>
+                                  <Ionicons name="add" size={14} color="#1951fc" />
+                                  <Text style={styles.addAllPillText}>Add all</Text>
+                                </>
+                              )}
+                            </TouchableOpacity>
+                          )}
+                        </View>
+
+                        {segment.items.map((item) => {
+                          const isAdded = addedKeySet.has(item.key);
+                          const isAdding = !!addingActionKeys[item.key];
+                          const leadTitle = item.displayTitle || item.taskTitle;
+                          const hasSeparateDetails =
+                            item.details.length > 0 &&
+                            normalizeActionItemKey(item.details) !== normalizeActionItemKey(leadTitle);
+
+                          return (
+                            <View key={item.id} style={styles.actionItemRow}>
+                              <View style={styles.actionItemTextWrap}>
+                                <Text style={styles.actionItemBullet}>•</Text>
+                                <Text
+                                  style={[
+                                    styles.actionItemBodyText,
+                                    { color: isDarkMode ? '#f8fafc' : '#0f172a' },
+                                  ]}
+                                >
+                                  {hasSeparateDetails ? (
+                                    <>
+                                      <Text
+                                        style={[
+                                          styles.actionItemTitleBold,
+                                          { color: isDarkMode ? '#ffffff' : '#000000' },
+                                        ]}
+                                      >
+                                        {leadTitle}:{' '}
+                                      </Text>
+                                      {item.details}
+                                    </>
+                                  ) : (
+                                    item.details || leadTitle
+                                  )}
+                                </Text>
+                              </View>
+
+                              <TouchableOpacity
+                                style={[
+                                  styles.actionItemAddBtn,
+                                  isAdded
+                                    ? styles.actionItemAddBtnAdded
+                                    : {
+                                        backgroundColor: '#1951fc20',
+                                        borderColor: '#1951fc',
+                                      },
+                                ]}
+                                onPress={() => handleAddActionItem(item)}
+                                disabled={isAdded || isAdding || isAddingAll}
+                                activeOpacity={0.75}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                accessibilityLabel={
+                                  isAdded
+                                    ? `${item.taskTitle} added to To-Do`
+                                    : `Add ${item.taskTitle} to To-Do`
+                                }
+                              >
+                                {isAdding ? (
+                                  <ActivityIndicator size="small" color="#1951fc" />
+                                ) : isAdded ? (
+                                  <Ionicons name="checkmark" size={16} color="#10b981" />
+                                ) : (
+                                  <Ionicons name="add" size={18} color="#1951fc" />
+                                )}
+                              </TouchableOpacity>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    );
+                  })}
+                </View>
+              )
             ) : (
               <TextInput
                 style={[
@@ -824,6 +1227,24 @@ export default function NoteDetailScreen() {
             )}
             <View style={{ height: 40 }} />
           </ScrollView>
+
+          {toastMessage ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.toastBanner,
+                {
+                  backgroundColor: isDarkMode ? '#151B2E' : '#0f172a',
+                  borderColor: isDarkMode ? '#222A41' : '#1e293b',
+                },
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={16} color="#10b981" />
+              <Text style={styles.toastText} numberOfLines={1}>
+                {toastMessage}
+              </Text>
+            </View>
+          ) : null}
 
           {/* Footer - Export PDF stretched */}
           <View style={[styles.footer, isDarkMode && { backgroundColor: '#0B1021', borderTopColor: '#222A41' }]}>
@@ -1172,6 +1593,100 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: TEXT_PRI,
     lineHeight: 25,
+  },
+  actionItemsSection: {
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  actionItemsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    gap: 12,
+  },
+  actionItemsHeading: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  addAllPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    minHeight: 28,
+    justifyContent: 'center',
+  },
+  addAllPillText: {
+    color: '#1951fc',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  actionItemRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 5,
+  },
+  actionItemTextWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  actionItemBullet: {
+    color: '#ed6c4c',
+    fontSize: 15,
+    lineHeight: 23,
+    fontWeight: '700',
+  },
+  actionItemBodyText: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 23,
+  },
+  actionItemTitleBold: {
+    fontWeight: '700',
+  },
+  actionItemAddBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  actionItemAddBtnAdded: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: '#10b981',
+  },
+  toastBanner: {
+    position: 'absolute',
+    bottom: 92,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: '88%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
   },
   footer: {
     flexDirection: 'row',

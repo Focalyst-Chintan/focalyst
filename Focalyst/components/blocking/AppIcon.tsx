@@ -85,6 +85,8 @@ type StripProps = {
   /** Number of selected app tokens. */
   count: number;
   size?: number;
+  /** Maximum app icons shown before "+N" badge (defaults to 5). */
+  maxIcons?: number;
   mode?: PickerMode;
   /** Lock badges on each icon. Toggling animates them on (70 ms stagger) or off (50 ms, reversed). */
   locked?: boolean;
@@ -95,15 +97,16 @@ type StripProps = {
 
 const MAX_ICONS = 5;
 
-/** Up to 5 icons, 6px apart and never overlapping, then "+N" in caption. */
-export function AppIconStrip({ count, size = 24, mode = 'blocklist', locked, animateOnMount, ringColor }: StripProps) {
+/** Up to `maxIcons` icons (default 5), 6px apart and never overlapping, then "+N" in caption. */
+export function AppIconStrip({ count, size = 24, maxIcons = MAX_ICONS, mode = 'blocklist', locked, animateOnMount, ringColor }: StripProps) {
   const { c } = useBlockingTheme();
   const reduceMotion = useReduceMotion();
   const { blockedPackages, allowedPackages } = useBlocking();
   // Android knows the actual packages; iOS only knows how many tokens were picked.
   const packages = IS_ANDROID ? (mode === 'allowed' ? allowedPackages : blockedPackages) : null;
   if (packages) count = packages.length;
-  const shown = Math.min(count, MAX_ICONS);
+  const cap = Math.max(1, Math.min(maxIcons, MAX_ICONS));
+  const shown = Math.min(count, cap);
   const extra = count - shown;
 
   const scales = useRef(Array.from({ length: MAX_ICONS }, () => new Animated.Value(0))).current;
@@ -176,13 +179,33 @@ export function AppIconStrip({ count, size = 24, mode = 'blocklist', locked, ani
           ringColor={ringColor}
         />
       ))}
-      {extra > 0 && <Text style={[type.caption, type.tabular, { color: c.textSecondary }]}>+{extra}</Text>}
+      {extra > 0 && (
+        <View style={[styles.extraBadge, { backgroundColor: c.surface2, borderColor: c.border }]}>
+          <Text numberOfLines={1} style={[type.caption, type.tabular, styles.extraText, { color: c.textSecondary }]}>
+            +{extra}
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  extraBadge: {
+    paddingHorizontal: 6,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  extraText: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '600',
+  },
   badge: {
     position: 'absolute',
     right: -5,

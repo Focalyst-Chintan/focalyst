@@ -10,6 +10,8 @@ import {
   Alert,
   DeviceEventEmitter,
   LayoutChangeEvent,
+  Platform,
+  findNodeHandle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -49,6 +51,7 @@ export default function HabitGroupLeaderboardSection({
   const insets = useSafeAreaInsets();
   const column = useColumnStyle();
   const viewShotRef = useRef<any>(null);
+  const shareBtnRef = useRef<View>(null);
   const [groupData, setGroupData] = useState<GroupLeaderboardData>({
     in_group: false,
     members: [],
@@ -115,10 +118,15 @@ export default function HabitGroupLeaderboardSection({
           UTI: 'public.png',
         });
       } else {
-        await Share.share({
-          url: uri,
-          message: `Check out our ${currentHabitName} streak leaderboard on Focalyst! 🚀\n\nDownload Focalyst: https://focalyst.online/app`,
-        });
+        const anchor =
+          Platform.OS === 'ios' ? (findNodeHandle(shareBtnRef.current) ?? undefined) : undefined;
+        await Share.share(
+          {
+            url: uri,
+            message: `Check out our ${currentHabitName} streak leaderboard on Focalyst! 🚀\n\nDownload Focalyst: https://focalyst.online/app`,
+          },
+          anchor !== undefined ? { anchor } : undefined
+        );
       }
     } catch (err: any) {
       setIsCapturingShareImage(false);
@@ -513,7 +521,7 @@ export default function HabitGroupLeaderboardSection({
               Habit Leaderboard
             </Text>
 
-            <View style={styles.headerRightSpacer}>
+            <View ref={shareBtnRef} collapsable={false} style={styles.headerRightSpacer}>
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={handleShareCard}

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, Share, StyleSheet, Text, View, findNodeHandle } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { ChevronRight, Copy, LayoutGrid, Plug, Share2 } from 'lucide-react-native';
@@ -83,6 +83,8 @@ function YourGroup({ answers, post, updatePost, goNext }: ScreenProps) {
   const members = useMembers(!!ok);
   const [code, setCode] = useState(answers.group?.code ?? '');
   const [busy, setBusy] = useState(false);
+  const shareFooterRef = useRef<View>(null);
+  const shareCardBtnRef = useRef<View>(null);
 
   if (!group) return null;
 
@@ -138,9 +140,16 @@ function YourGroup({ answers, post, updatePost, goNext }: ScreenProps) {
 
   const joined = group.status === 'joined' || (group.status === 'existing' && Math.max(group.memberCount, members.length) > 1);
   const inviteCode = group.code ?? '';
-  const share = async () => {
+  const share = async (anchorRef?: React.RefObject<View | null>) => {
     try {
-      await Share.share({ message: groupInviteMessage(inviteCode) });
+      const anchor =
+        Platform.OS === 'ios' && anchorRef?.current
+          ? (findNodeHandle(anchorRef.current) ?? undefined)
+          : undefined;
+      await Share.share(
+        { message: groupInviteMessage(inviteCode) },
+        anchor !== undefined ? { anchor } : undefined
+      );
     } catch {
       // Dismissed or unavailable: nothing to do.
     }
@@ -162,7 +171,9 @@ function YourGroup({ answers, post, updatePost, goNext }: ScreenProps) {
     <StepLayout
       footer={
         <>
-          <PrimaryButton label="Share invite" onPress={share} />
+          <View ref={shareFooterRef} collapsable={false}>
+            <PrimaryButton label="Share invite" onPress={() => share(shareFooterRef)} />
+          </View>
           <GhostButton label="Done" onPress={goNext} />
         </>
       }
@@ -187,15 +198,17 @@ function YourGroup({ answers, post, updatePost, goNext }: ScreenProps) {
               <Copy size={16} color={t.primaryText} />
               <Text style={[styles.codeButtonText, { color: t.ink }]}>Copy</Text>
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Share code"
-              onPress={share}
-              style={({ pressed }) => [styles.codeButton, { backgroundColor: t.surfaceStrong, opacity: pressed ? 0.7 : 1 }]}
-            >
-              <Share2 size={16} color={t.primaryText} />
-              <Text style={[styles.codeButtonText, { color: t.ink }]}>Share</Text>
-            </Pressable>
+            <View ref={shareCardBtnRef} collapsable={false}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Share code"
+                onPress={() => share(shareCardBtnRef)}
+                style={({ pressed }) => [styles.codeButton, { backgroundColor: t.surfaceStrong, opacity: pressed ? 0.7 : 1 }]}
+              >
+                <Share2 size={16} color={t.primaryText} />
+                <Text style={[styles.codeButtonText, { color: t.ink }]}>Share</Text>
+              </Pressable>
+            </View>
           </View>
         </GlassCard>
       ) : null}

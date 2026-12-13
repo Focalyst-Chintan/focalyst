@@ -1,5 +1,5 @@
-import { Column, Row, Text } from '@expo/ui/jetpack-compose';
-import { background, clip, fillMaxSize, fillMaxWidth, paddingAll, Shapes } from '@expo/ui/jetpack-compose/modifiers';
+import { Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { StreakWidgetProps, WidgetEnv } from './types';
 
@@ -34,29 +34,31 @@ const StreakWidget = (props: StreakWidgetProps, env?: WidgetEnv) => {
   const completedCount = habitList.filter((h) => Boolean(h.completedToday)).length;
 
   return (
-    <Column modifiers={[fillMaxSize(), paddingAll(11), background(p.outerBg), cornerRadius(16)]}>
-      <Row modifiers={[fillMaxWidth(), background(p.glowBand), cornerRadius(8), paddingAll(6)]}>
+    <Column modifiers={[fillMaxSize(), padding(11, 11, 11, 11), background(p.outerBg), cornerRadius(16)]}>
+      <Row modifiers={[fillMaxWidth(), background(p.glowBand), cornerRadius(8), padding(8, 6, 8, 6)]}>
         <Text color={p.text} style={{ fontSize: 12, fontWeight: 'bold' }}>
           Habits
         </Text>
+        <Spacer modifiers={[weight(1)]} />
         <Text color={p.accent} style={{ fontSize: 11, fontWeight: 'bold' }}>
           {`  ${completedCount}/${habitList.length}`}
         </Text>
       </Row>
 
-      <Column modifiers={[paddingAll(4)]}>
+      <Column modifiers={[padding(4, 4, 4, 4)]}>
         {habitList.length === 0 ? <Text color={p.muted} style={{ fontSize: 11 }}>No habits yet</Text> : null}
         {habitList.slice(0, 3).map((h) => {
           const isDone = Boolean(h.completedToday);
           const streak = Math.max(0, Math.floor(Number(h.streakDays ?? h.totalDays) || 0));
           return (
-            <Row key={h.id} modifiers={[fillMaxWidth(), background(p.glowBand), cornerRadius(7), paddingAll(5)]}>
+            <Row key={h.id} modifiers={[fillMaxWidth(), background(p.glowBand), cornerRadius(7), padding(8, 5, 8, 5)]}>
               <Text color={isDone ? p.accent : p.muted} style={{ fontSize: 11, fontWeight: 'bold' }}>
                 {isDone ? '✓ ' : '○ '}
               </Text>
               <Text color={p.text} style={{ fontSize: 11, fontWeight: 'bold' }}>
                 {`${h.habitName} `}
               </Text>
+              <Spacer modifiers={[weight(1)]} />
               <Text color={isDone ? p.accent : p.muted} style={{ fontSize: 10, fontWeight: 'bold' }}>
                 {`🔥 ${streak}d`}
               </Text>

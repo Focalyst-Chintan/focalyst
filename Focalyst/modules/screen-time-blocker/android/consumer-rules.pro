@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, RuntimeVisibleAnnotations, InnerClasses, Signature, EnclosingMethod
+-keep class kotlin.Metadata { *; }
+-keep class expo.modules.screentimeblocker.** { *; }
+-keepclassmembers class expo.modules.screentimeblocker.** { *; }

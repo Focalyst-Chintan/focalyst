@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_preview_bg"
+    android:padding="11dp">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:background="@drawable/widget_preview_header_bg" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:gravity="center_vertical">
+        <TextView android:id="@+id/pomo_task_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Focus" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" />
+        <TextView android:id="@+id/pomo_status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="READY" android:textColor="#3781FC" android:textSize="9sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <TextView android:id="@+id/pomo_timer" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:text="25:00" android:textColor="#FFFFFF" android:textSize="28sp" android:textStyle="bold" />
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <TextView android:id="@+id/pomo_action_btn" android:layout_width="match_parent" android:layout_height="28dp" android:background="@drawable/widget_preview_start_btn" android:gravity="center" android:text="Start" android:textColor="#090A0F" android:textSize="12sp" android:textStyle="bold" />
+</LinearLayout>

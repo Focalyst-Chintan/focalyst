@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
-  Dimensions,
   Easing,
   PanResponder,
   Pressable,
@@ -11,6 +10,8 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -23,9 +24,13 @@ import * as Haptics from 'expo-haptics';
 import {
   SAMPLE_WRAPPED_PAYLOAD,
   fetchYearWrapped,
+  getActiveWrappedYear,
+  getCachedYearWrappedAsync,
+  getCachedYearWrappedSync,
   hasMeaningfulWrappedActivity,
   type WrappedPayload,
 } from '../src/services/wrappedService';
+import { useUser } from '../src/utils/UserContext';
 import { WrappedCardView } from '../src/components/wrapped/WrappedCardView';
 import {
   WRAPPED_CANVAS_BG,
@@ -34,8 +39,8 @@ import {
 } from '../src/components/wrapped/wrappedThemes';
 import { WrappedGradientCanvas } from '../src/components/wrapped/WrappedGradientCanvas';
 import { useHideDevFab } from '../src/blocking/devFab';
+import { useColumnStyle } from '../src/layout/adaptive';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const SLIDE_DURATION_MS = 6500;
 
 function buildCardSequence(payload: WrappedPayload): WrappedCardKind[] {
@@ -64,12 +69,20 @@ export default function WrappedScreen() {
 
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user, profile } = useUser();
+  const currentUserId = user?.id || profile?.id || null;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const column = useColumnStyle();
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
   const params = useLocalSearchParams<{ year?: string; preview?: string }>();
-  const year = Number(params.year) || 2026;
+  const year = Number(params.year) || getActiveWrappedYear();
   const preview = params.preview === 'true' || params.preview === '1';
 
-  const [loading, setLoading] = useState(true);
-  const [livePayload, setLivePayload] = useState<WrappedPayload | null>(null);
+  const initialCached = !preview ? getCachedYearWrappedSync(currentUserId, year) : null;
+  const [loading, setLoading] = useState(!initialCached);
+  const [livePayload, setLivePayload] = useState<WrappedPayload | null>(
+    initialCached?.payload ?? null
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [useSample, setUseSample] = useState(false);
   const [cardIndex, setCardIndex] = useState(0);
@@ -84,6 +97,26 @@ export default function WrappedScreen() {
   const holdStartMsRef = useRef<number>(0);
 
   const loadWrapped = useCallback(async () => {
+    const syncCached = !preview ? getCachedYearWrappedSync(currentUserId, year) : null;
+    if (syncCached) {
+      setLivePayload(syncCached.payload);
+      setStatusMessage(null);
+      setUseSample(false);
+      setLoading(false);
+      return;
+    }
+
+    if (!preview && currentUserId) {
+      const diskCached = await getCachedYearWrappedAsync(currentUserId, year);
+      if (diskCached) {
+        setLivePayload(diskCached.payload);
+        setStatusMessage(null);
+        setUseSample(false);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setStatusMessage(null);
     const result = await fetchYearWrapped({ year, preview });
@@ -100,7 +133,7 @@ export default function WrappedScreen() {
     }
     setCardIndex(0);
     setLoading(false);
-  }, [preview, year]);
+  }, [currentUserId, preview, year]);
 
   useEffect(() => {
     void loadWrapped();
@@ -214,11 +247,13 @@ export default function WrappedScreen() {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     );
     try {
+      const exportWidth = Math.round((stageSize?.width || windowWidth) * 3);
+      const exportHeight = Math.round((stageSize?.height || windowHeight) * 3);
       return await captureRef(cardContainerRef, {
         format: 'png',
         quality: 1,
-        width: Math.round(SCREEN_WIDTH * 3),
-        height: Math.round(SCREEN_HEIGHT * 3),
+        width: exportWidth,
+        height: exportHeight,
         result: 'tmpfile',
       });
     } finally {
@@ -264,6 +299,7 @@ export default function WrappedScreen() {
       }
       await Sharing.shareAsync(uri, {
         mimeType: 'image/png',
+        UTI: 'public.png',
         dialogTitle: `Share your ${year} Focalyst Wrapped`,
       });
     } catch (err: unknown) {
@@ -276,13 +312,24 @@ export default function WrappedScreen() {
     }
   };
 
+  const handleStageLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      setStageSize((prev) =>
+        prev && Math.abs(prev.width - width) <= 1 && Math.abs(prev.height - height) <= 1
+          ? prev
+          : { width, height }
+      );
+    }
+  }, []);
+
   if (loading) {
     return (
       <View style={styles.stateContainer}>
         <StatusBar style="light" />
         <WrappedGradientCanvas theme={WRAPPED_POSTER_THEMES.intro} idPrefix="loading" />
         <ActivityIndicator size="large" color="#3DC8FF" />
-        <Text style={styles.stateTitle}>Compiling {year} Wrapped…</Text>
+        <Text style={styles.stateTitle}>Loading your {year} Wrapped…</Text>
       </View>
     );
   }
@@ -313,18 +360,20 @@ export default function WrappedScreen() {
         </Text>
 
         <View style={styles.stateActions}>
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            onPress={() => {
-              setUseSample(true);
-              setCardIndex(0);
-            }}
-          >
-            <Text style={styles.primaryBtnText}>Preview Sample Story</Text>
-          </TouchableOpacity>
+          {__DEV__ && (
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => {
+                setUseSample(true);
+                setCardIndex(0);
+              }}
+            >
+              <Text style={styles.primaryBtnText}>Preview Sample Story</Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity style={styles.secondaryBtn} onPress={loadWrapped}>
-            <Text style={styles.secondaryBtnText}>Retry Live Fetch</Text>
+            <Text style={styles.secondaryBtnText}>Try Again</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -332,11 +381,11 @@ export default function WrappedScreen() {
   }
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <StatusBar style="light" />
 
       {/* 1. Separate Interactive Modal Header (above poster canvas) */}
-      <View style={[styles.modalHeader, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.modalHeader, column, { paddingTop: insets.top + 8 }]}>
         <View style={styles.progressRow}>
           {cards.map((c, idx) => {
             const isPast = idx < clampedIndex;
@@ -397,7 +446,11 @@ export default function WrappedScreen() {
       </View>
 
       {/* 2. Middle Poster Capture Area (clean export target + tap/swipe/hold zones) */}
-      <View style={styles.posterStage} {...panResponder.panHandlers}>
+      <View
+        style={[styles.posterStage, column]}
+        onLayout={handleStageLayout}
+        {...panResponder.panHandlers}
+      >
         <View ref={cardContainerRef} collapsable={false} style={styles.captureFrame}>
           <WrappedCardView
             kind={currentCard}
@@ -440,7 +493,7 @@ export default function WrappedScreen() {
       </View>
 
       {/* 3. Separate Bottom Action & Navigation Bar (never swallowed by tapOverlay) */}
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
+      <View style={[styles.bottomBar, column, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
         <TouchableOpacity
           style={[styles.navIconBtn, clampedIndex === 0 && styles.navBtnDisabled]}
           onPress={goPrev}
@@ -589,7 +642,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   tapLeft: {
-    width: SCREEN_WIDTH * 0.3,
+    width: '30%',
     height: '100%',
   },
   tapRight: {
@@ -694,6 +747,8 @@ const styles = StyleSheet.create({
   },
   stateActions: {
     width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
     gap: 10,
     marginTop: 14,
   },

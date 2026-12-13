@@ -1,5 +1,5 @@
-import { Button, HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { background, cornerRadius, font, foregroundStyle, frame, padding } from '@expo/ui/swift-ui/modifiers';
+import { Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, size, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { PomodoroWidgetProps, WidgetEnv } from './types';
 
@@ -8,6 +8,8 @@ const PomodoroWidget = (props: PomodoroWidgetProps, env?: WidgetEnv) => {
   const scheme = env?.colorScheme ?? props.systemScheme ?? 'dark';
   const isDark = scheme === 'dark';
   const preset = props.preset ?? 'cobalt';
+
+  const cornerRadius = (r: number) => clip(Shapes.RoundedCorner(r));
 
   const getPalette = () => {
     if (preset === 'white' || (preset === 'monochrome' && !isDark)) {
@@ -36,66 +38,31 @@ const PomodoroWidget = (props: PomodoroWidgetProps, env?: WidgetEnv) => {
   const formattedTime = `${mins < 10 ? `0${mins}` : mins}:${secs < 10 ? `0${secs}` : secs}`;
 
   return (
-    <VStack modifiers={[padding({ all: 12 }), background(p.bg)]}>
-      <HStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(p.topGlow), cornerRadius(8)]}>
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.text)]}>
+    <Column modifiers={[fillMaxSize(), background(p.bg), cornerRadius(16), padding(12, 12, 12, 12)]}>
+      <Row modifiers={[fillMaxWidth(), background(p.topGlow), cornerRadius(8), padding(8, 5, 8, 5)]}>
+        <Text color={p.text} style={{ fontSize: 12, fontWeight: 'bold' }}>
           {props.taskLabel || 'Focus'}
         </Text>
-        <Spacer />
-        <Text modifiers={[font({ size: 9, weight: 'bold' }), foregroundStyle(p.muted)]}>
+        <Spacer modifiers={[weight(1)]} />
+        <Text color={p.muted} style={{ fontSize: 9, fontWeight: 'bold' }}>
           {props.isRunning ? 'ACTIVE' : 'READY'}
         </Text>
-      </HStack>
+      </Row>
 
-      <Spacer />
+      <Spacer modifiers={[weight(1)]} />
 
-      <Text modifiers={[font({ size: 30, weight: 'bold' }), foregroundStyle(p.text)]}>
+      <Text color={p.text} style={{ fontSize: 30, fontWeight: 'bold' }}>
         {formattedTime}
       </Text>
 
-      <Spacer />
+      <Spacer modifiers={[weight(1)]} />
 
-      <HStack
-        modifiers={[
-          frame({ width: 112, height: 30 }),
-          background(props.isRunning ? p.endBg : p.startBg),
-          cornerRadius(15),
-        ]}
-      >
-        <Button
-          label={props.isRunning ? 'End' : 'Start'}
-          modifiers={[
-            font({ size: 13, weight: 'bold' }),
-            foregroundStyle(props.isRunning ? p.endText : p.startText),
-          ]}
-          onPress={() => {
-            const now = Date.now();
-            if (props.isRunning) {
-              return {
-                ...props,
-                isRunning: false,
-                durationSeconds: 1500,
-                endTimeMs: 0,
-                lastAction: 'end',
-                source: 'widget',
-                updatedAtMs: now,
-              };
-            }
-            const startSecs =
-              props.durationSeconds && props.durationSeconds > 0 ? props.durationSeconds : 1500;
-            return {
-              ...props,
-              isRunning: true,
-              durationSeconds: startSecs,
-              endTimeMs: now + startSecs * 1000,
-              lastAction: 'start',
-              source: 'widget',
-              updatedAtMs: now,
-            };
-          }}
-        />
-      </HStack>
-    </VStack>
+      <Row modifiers={[size(112, 30), background(props.isRunning ? p.endBg : p.startBg), cornerRadius(15), padding(6, 6, 6, 6)]}>
+        <Text color={props.isRunning ? p.endText : p.startText} style={{ fontSize: 13, fontWeight: 'bold', textAlign: 'center' }}>
+          {props.isRunning ? 'End' : 'Start'}
+        </Text>
+      </Row>
+    </Column>
   );
 };
 

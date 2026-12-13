@@ -17,6 +17,7 @@ import {
   DeviceEventEmitter,
   Linking,
 } from 'react-native';
+import Svg, { Defs, RadialGradient as SvgRadialGradient, Stop, Rect } from 'react-native-svg';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import { supabase } from '../../src/utils/supabase';
@@ -32,6 +33,8 @@ import { recordMilestoneForReview } from '../../src/services/reviewPromptService
 import { queryCache } from '../../src/utils/queryCache';
 import { useNotifications } from '../../src/hooks/useNotifications';
 import { SeamlessRadialTimerDial } from '../../components/focus/SeamlessRadialTimerDial';
+import { DurationDialModal } from '../../components/focus/DurationDialModal';
+import { TaskPickerModal, type FocusTaskOption } from '../../components/focus/TaskPickerModal';
 import { BlockDistractionsCard } from '../../components/blocking/BlockDistractionsCard';
 import { BlockingStatusStrip } from '../../components/blocking/BlockingStatusStrip';
 import { TactilePressable } from '../../components/ui/TactilePressable';
@@ -45,7 +48,7 @@ import { useHideDevFab } from '../../src/blocking/devFab';
 import { formatClock } from '../../src/blocking/levels';
 import { useBlocking } from '../../src/blocking/BlockingContext';
 import AtmosphericScreenBackground from '../../components/AtmosphericScreenBackground';
-import { useColumnStyle } from '../../src/layout/adaptive';
+import { useAdaptiveLayout, useColumnStyle } from '../../src/layout/adaptive';
 import {
   type CountdownWidgetItem,
   ensureWidgetStateHydrated,
@@ -109,8 +112,7 @@ function getDaysRemaining(targetDateStr: string): number {
 
 export default function FocusTab() {
   const { t } = useTranslation();
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
+  const { width, height, isRegular: isTablet, isLandscape, gutterLeft, gutterRight } = useAdaptiveLayout();
   const columnStyle = useColumnStyle();
 
   const { user, profile } = useUser();
@@ -161,47 +163,16 @@ export default function FocusTab() {
   const [activeView, setActiveView] = useState<ActiveView>('config');
 
   useEffect(() => {
-    if (activeView === 'pomodoro' || activeView === 'break') {
-      navigation.getParent()?.setOptions({
-        tabBarStyle: {
-          display: 'none',
-        }
-      });
-      navigation.setOptions({
-        headerShown: false,
-      });
-    } else {
-      navigation.getParent()?.setOptions({
-        tabBarStyle: {
-          display: 'flex',
-          backgroundColor: '#ffffff',
-          borderTopColor: '#e2e8f0',
-          paddingBottom: insets.bottom > 0 ? insets.bottom : 10,
-          paddingTop: 5,
-          height: 60 + (insets.bottom > 0 ? insets.bottom : 0),
-        }
-      });
-      navigation.setOptions({
-        headerShown: true,
-      });
-    }
-    
+    const isFullScreenTimer = activeView === 'pomodoro' || activeView === 'break';
+    navigation.setOptions({
+      headerShown: !isFullScreenTimer,
+    });
     return () => {
-      navigation.getParent()?.setOptions({
-        tabBarStyle: {
-          display: 'flex',
-          backgroundColor: '#ffffff',
-          borderTopColor: '#e2e8f0',
-          paddingBottom: insets.bottom > 0 ? insets.bottom : 10,
-          paddingTop: 5,
-          height: 60 + (insets.bottom > 0 ? insets.bottom : 0),
-        }
-      });
       navigation.setOptions({
         headerShown: true,
       });
     };
-  }, [activeView, navigation, insets.bottom]);
+  }, [activeView, navigation]);
 
   // Pomodoro Configuration / Engine States
   const [currentSet, setCurrentSet] = useState(1);
@@ -215,6 +186,13 @@ export default function FocusTab() {
   const [timeLeft, setTimeLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [confirmEndEarly, setConfirmEndEarly] = useState(false);
+  const [dialTarget, setDialTarget] = useState<'focus' | 'break' | 'sets' | null>(null);
+  const [focusTasks, setFocusTasks] = useState<FocusTaskOption[]>([]);
+  const [loadingFocusTasks, setLoadingFocusTasks] = useState(false);
+  const [taskPickerOpen, setTaskPickerOpen] = useState(false);
+  const [selectedTask, setSelectedTask] = useState<FocusTaskOption | null>(null);
+  const selectedTaskRef = useRef<FocusTaskOption | null>(null);
+  selectedTaskRef.current = selectedTask;
   const timerRef = useRef<any>(null);
   const sessionStartedAtRef = useRef<string>(new Date().toISOString());
   const pomodoroNotifIdRef = useRef<string | null>(null);
@@ -265,29 +243,92 @@ export default function FocusTab() {
   const lastPhaseTransitionAtRef = useRef<number>(0);
   // Widget, deep link and route "end" requests obey the blocking level like the End button does.
   const requestExternalEndRef = useRef<() => void>(() => {});
+  const completeCurrentPhaseRef = useRef<() => void>(() => {});
   // Set when every set finished, so the summary can tell "complete" from "ended early".
   const sessionCompletedRef = useRef(false);
   const lastTimerViewRef = useRef<ActiveView>('config');
   const blocking = useBlocking();
   const blockingArmed = blocking.supported && !!blocking.config.setupCompletedAt && blocking.config.enabled;
 
+  const fetchFocusTasks = useCallback(async (forceRefresh = false) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const targetUid = session?.user?.id || userId;
+      if (!targetUid) return;
+      const cacheKey = `user:${targetUid}:tasks`;
+      setLoadingFocusTasks(true);
+      const freshTasks = await queryCache.fetchWithCache(
+        cacheKey,
+        async () => {
+          const { data, error } = await supabase
+            .from('tasks')
+            .select('id, title, due_date, priority, is_completed')
+            .eq('user_id', targetUid)
+            .eq('is_completed', false)
+            .order('position', { ascending: true })
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return data || [];
+        },
+        60_000,
+        forceRefresh || queryCache.isStale(cacheKey)
+      );
+      if (Array.isArray(freshTasks)) {
+        const mapped: FocusTaskOption[] = freshTasks
+          .filter((t: any) => t && !t.is_completed && t.title)
+          .map((t: any) => ({
+            id: String(t.id),
+            title: String(t.title),
+            due_date: t.due_date ?? null,
+            priority: t.priority ?? null,
+          }));
+        setFocusTasks(mapped);
+        if (selectedTaskRef.current && !mapped.some((t) => t.id === selectedTaskRef.current?.id)) {
+          setSelectedTask(null);
+        }
+      }
+    } catch (e) {
+      console.warn('Error fetching focus tasks:', e);
+    } finally {
+      setLoadingFocusTasks(false);
+    }
+  }, [userId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchFocusTasks(false);
+    }, [fetchFocusTasks])
+  );
+
   const persistPomodoroSnapshot = useCallback((opts: {
     view: ActiveView;
     durationSeconds: number;
+    remainingSeconds?: number;
     isRunning: boolean;
+    isPaused?: boolean;
     endTimeMs: number;
+    startTimeMs?: number;
     setNumber: number;
   }) => {
     const now = Date.now();
     const taskLabel = opts.view === 'break' ? 'Break' : 'Focus';
+    const isPaused = Boolean(opts.isPaused);
+    const remainingSeconds = opts.remainingSeconds ?? opts.durationSeconds;
     const storagePayload = {
       taskLabel,
       durationSeconds: opts.durationSeconds,
+      remainingSeconds,
       isRunning: opts.isRunning,
+      isPaused,
       endTimeMs: opts.endTimeMs,
+      startTimeMs: opts.startTimeMs ?? (Date.parse(sessionStartedAtRef.current) || now),
       updatedAtMs: now,
       view: opts.view,
+      phase: opts.view,
       currentSet: opts.setNumber,
+      totalSets: totalSetsRef.current,
+      focusDurationMin: focusDurationMinRef.current,
+      breakDurationMin: breakDurationMinRef.current,
     };
 
     AsyncStorage.setItem(POMODORO_SESSION_STORAGE_KEY, JSON.stringify(storagePayload)).catch(() => {});
@@ -334,8 +375,11 @@ export default function FocusTab() {
       persistPomodoroSnapshot({
         view,
         durationSeconds: safeDurationSec,
+        remainingSeconds: safeDurationSec,
         isRunning: true,
+        isPaused: false,
         endTimeMs,
+        startTimeMs: now,
         setNumber,
       });
 
@@ -429,7 +473,9 @@ export default function FocusTab() {
       persistPomodoroSnapshot({
         view: 'config',
         durationSeconds: 1500,
+        remainingSeconds: 0,
         isRunning: false,
+        isPaused: false,
         endTimeMs: 0,
         setNumber: 1,
       });
@@ -444,12 +490,105 @@ export default function FocusTab() {
     }
   }, [cancelNotification, persistPomodoroSnapshot]);
 
+  const hydratePomodoroFromStorage = useCallback(async (): Promise<boolean> => {
+    try {
+      const raw = await AsyncStorage.getItem(POMODORO_SESSION_STORAGE_KEY);
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object') return false;
+
+      const savedView: ActiveView =
+        saved.view === 'break' || saved.phase === 'break' || saved.taskLabel === 'Break'
+          ? 'break'
+          : saved.view === 'pomodoro' || saved.phase === 'pomodoro'
+            ? 'pomodoro'
+            : 'config';
+
+      if (savedView !== 'pomodoro' && savedView !== 'break') {
+        return false;
+      }
+
+      if (typeof saved.totalSets === 'number' && saved.totalSets > 0) {
+        totalSetsRef.current = saved.totalSets;
+        setTotalSets(saved.totalSets);
+      }
+      if (typeof saved.focusDurationMin === 'number' && saved.focusDurationMin > 0) {
+        focusDurationMinRef.current = saved.focusDurationMin;
+        setFocusDurationMin(saved.focusDurationMin);
+      }
+      if (typeof saved.breakDurationMin === 'number' && saved.breakDurationMin > 0) {
+        breakDurationMinRef.current = saved.breakDurationMin;
+        setBreakDurationMin(saved.breakDurationMin);
+      }
+
+      const restoredSet = typeof saved.currentSet === 'number' && saved.currentSet > 0 ? saved.currentSet : 1;
+      if (!sessionIdRef.current) {
+        sessionIdRef.current = `${userId || 'user'}_${saved.startTimeMs || Date.now()}`;
+        sessionStartedAtRef.current = new Date(saved.startTimeMs || Date.now()).toISOString();
+      }
+
+      if (saved.isPaused) {
+        const rem = Math.max(1, Math.round(saved.remainingSeconds ?? saved.durationSeconds ?? 60));
+        isPausedRef.current = true;
+        timerRunningRef.current = false;
+        endTimeMsRef.current = null;
+        activeViewRef.current = savedView;
+        currentSetRef.current = restoredSet;
+        timeLeftRef.current = rem;
+
+        setCurrentSet(restoredSet);
+        setActiveView(savedView);
+        setTimeLeft(rem);
+        setTimerRunning(false);
+        return true;
+      }
+
+      if (saved.isRunning && typeof saved.endTimeMs === 'number' && saved.endTimeMs > 0) {
+        const now = Date.now();
+        if (saved.endTimeMs > now) {
+          const rem = Math.max(1, Math.ceil((saved.endTimeMs - now) / 1000));
+          isPausedRef.current = false;
+          timerRunningRef.current = true;
+          endTimeMsRef.current = saved.endTimeMs;
+          activeViewRef.current = savedView;
+          currentSetRef.current = restoredSet;
+          timeLeftRef.current = rem;
+
+          setCurrentSet(restoredSet);
+          setActiveView(savedView);
+          setTimeLeft(rem);
+          setTimerRunning(true);
+          return true;
+        } else {
+          // Phase expired while backgrounded: hydrate refs and complete naturally.
+          isPausedRef.current = false;
+          timerRunningRef.current = true;
+          endTimeMsRef.current = saved.endTimeMs;
+          activeViewRef.current = savedView;
+          currentSetRef.current = restoredSet;
+          timeLeftRef.current = 0;
+
+          setCurrentSet(restoredSet);
+          setActiveView(savedView);
+          setTimeLeft(0);
+          setTimerRunning(true);
+          completeCurrentPhaseRef.current();
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, [userId]);
+
   const syncFromWidgetState = useCallback(
     (pomoOverride?: any) => {
       try {
         // The widget only knows the original end time; it must not un-pause a paused timer.
         if (isPausedRef.current) return;
         const pomo = pomoOverride ?? getWidgetPayload().pomodoro;
+        if (pomo?.isPaused) return;
         if (pomo.isRunning && pomo.endTimeMs && pomo.endTimeMs > Date.now()) {
           // Do not let stale running widget state clobber an active in-app phase that just transitioned.
           if (
@@ -512,11 +651,14 @@ export default function FocusTab() {
   // Sync state whenever the Focus tab is focused
   useFocusEffect(
     useCallback(() => {
-      reconcileWidgetsToApp().then(() => {
-        syncFromWidgetState();
-      });
-      syncFromWidgetState();
-    }, [syncFromWidgetState])
+      void (async () => {
+        const restored = await hydratePomodoroFromStorage();
+        await reconcileWidgetsToApp();
+        if (!restored) {
+          syncFromWidgetState();
+        }
+      })();
+    }, [hydratePomodoroFromStorage, syncFromWidgetState])
   );
 
   // Synchronize Pomodoro state from widget or storage on mount and when app becomes active
@@ -527,9 +669,12 @@ export default function FocusTab() {
   useEffect(() => {
     const initAndSync = async () => {
       try {
+        const restored = await hydratePomodoroFromStorage();
         await ensureWidgetStateHydrated();
         await reconcileWidgetsToApp();
-        syncFromWidgetState();
+        if (!restored) {
+          syncFromWidgetState();
+        }
       } catch {}
       setPomodoroHydrated(true);
     };
@@ -943,8 +1088,9 @@ export default function FocusTab() {
           ? Math.round(breakDuration / 60)
           : 0;
 
-      // Insert pomodoro_sessions row
-      await supabase.from('pomodoro_sessions').insert([{
+      // Insert pomodoro_sessions row (with task_id matching web schema, plus safe fallback)
+      const linkedTaskId = selectedTaskRef.current?.id ?? null;
+      const baseRow = {
         user_id: uid,
         focus_minutes: elapsedMinutes,
         break_minutes: calculatedBreakMinutes,
@@ -953,7 +1099,13 @@ export default function FocusTab() {
         was_completed: wasCompleted,
         started_at: sessionStartedAtRef.current || new Date().toISOString(),
         completed_at: new Date().toISOString(),
-      }]);
+      };
+      const { error: insertErr } = await supabase
+        .from('pomodoro_sessions')
+        .insert([{ ...baseRow, task_id: linkedTaskId }]);
+      if (insertErr) {
+        await supabase.from('pomodoro_sessions').insert([baseRow]);
+      }
 
       // Additive upsert into daily_focus_activity and users table
       await recordFocusActivityToSupabase(elapsedMinutes, calculatedBreakMinutes);
@@ -1061,6 +1213,8 @@ export default function FocusTab() {
     }
   }, [beginTimerPhase, blocking.session, stopTimer, triggerPhaseFeedback]);
 
+  completeCurrentPhaseRef.current = completeCurrentPhase;
+
   // ─── Background-resilient timer via AppState & exact endTimeMs ──────────────
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState) => {
@@ -1078,23 +1232,25 @@ export default function FocusTab() {
             timeLeftRef.current = rem;
             setTimeLeft(rem);
           }
+          return;
         }
 
-        reconcileWidgetsToApp()
-          .then(() => {
-            const recentlyTransitioned = Date.now() - lastPhaseTransitionAtRef.current < 3000;
-            if (isTransitioningRef.current || recentlyTransitioned) {
-              const pomo = getWidgetPayload().pomodoro;
-              if (pomo.isRunning) return;
-            }
-            syncFromWidgetState();
-          })
-          .catch(() => {});
+        void (async () => {
+          const restored = await hydratePomodoroFromStorage();
+          if (restored) return;
+          await reconcileWidgetsToApp();
+          const recentlyTransitioned = Date.now() - lastPhaseTransitionAtRef.current < 3000;
+          if (isTransitioningRef.current || recentlyTransitioned) {
+            const pomo = getWidgetPayload().pomodoro;
+            if (pomo.isRunning) return;
+          }
+          syncFromWidgetState();
+        })().catch(() => {});
       }
     });
 
     return () => subscription.remove();
-  }, [completeCurrentPhase, syncFromWidgetState]);
+  }, [completeCurrentPhase, hydratePomodoroFromStorage, syncFromWidgetState]);
 
   // Wall-clock-only Timer Engine
   useEffect(() => {
@@ -1283,7 +1439,9 @@ export default function FocusTab() {
     persistPomodoroSnapshot({
       view: activeViewRef.current,
       durationSeconds: rem,
+      remainingSeconds: rem,
       isRunning: false,
+      isPaused: true,
       endTimeMs: 0,
       setNumber: currentSetRef.current,
     });
@@ -1541,14 +1699,38 @@ export default function FocusTab() {
   };
 
   const isTimerRunning = activeView === 'pomodoro' || activeView === 'break';
-  useHideDevFab(isTimerRunning);
+  const [isFocusTabFocused, setIsFocusTabFocused] = useState(true);
+  const isFocusTabFocusedRef = useRef(true);
+  useHideDevFab(isTimerRunning && isFocusTabFocused);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusTabFocusedRef.current = true;
+      setIsFocusTabFocused(true);
+      return () => {
+        isFocusTabFocusedRef.current = false;
+        setIsFocusTabFocused(false);
+        DeviceEventEmitter.emit('FOCALYST_POMODORO_ACTIVE_CHANGED', false);
+      };
+    }, [])
+  );
 
   useEffect(() => {
-    DeviceEventEmitter.emit('FOCALYST_POMODORO_ACTIVE_CHANGED', isTimerRunning);
+    DeviceEventEmitter.emit('FOCALYST_POMODORO_ACTIVE_CHANGED', isFocusTabFocused && isTimerRunning);
     return () => {
       DeviceEventEmitter.emit('FOCALYST_POMODORO_ACTIVE_CHANGED', false);
     };
-  }, [isTimerRunning]);
+  }, [isFocusTabFocused, isTimerRunning]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        const timerActive = activeViewRef.current === 'pomodoro' || activeViewRef.current === 'break';
+        DeviceEventEmitter.emit('FOCALYST_POMODORO_ACTIVE_CHANGED', isFocusTabFocusedRef.current && timerActive);
+      }
+    });
+    return () => sub.remove();
+  }, []);
   const theme = {
     background: isDarkMode ? '#0B1021' : '#F4F6FA',
     colors: {
@@ -1580,16 +1762,30 @@ export default function FocusTab() {
     }
     requestEndSession();
   };
+  const minSide = Math.min(width, height);
+  const isPhoneLandscape = isLandscape && !isTablet;
   const dialSize = isLandscape
-    ? Math.max(200, Math.min(height - 135, 240))
-    : Math.min(width * 0.85, 340);
+    ? Math.round(Math.max(160, Math.min(minSide * 0.62, height - 135, isCompactHeight ? 240 : 340)))
+    : Math.round(Math.max(160, Math.min(minSide * 0.85, height - 180, 340)));
   const stripDialSize = Math.round(Math.min(dialSize, 300) * (isCompactHeight ? 0.88 : 1));
+  const tabletDialSize = Math.round(Math.max(340, Math.min(minSide * 0.48, height - 300, 420)));
+  const ambientRadius = Math.round(minSide * 0.55);
+  const tabletDigitSize = isLandscape
+    ? Math.round(Math.min(96, Math.max(80, height * 0.11)))
+    : Math.round(Math.min(88, Math.max(72, width * 0.095)));
+  const tabletDigitLineHeight = Math.round(tabletDigitSize * 1.08);
 
   // Main Config settings view
   return (
     <AtmosphericScreenBackground isDarkMode={isDarkMode} withHeaderPadding={true}>
       <View style={[styles.container, { backgroundColor: 'transparent', flex: 1 }]}>
-      <ScrollView ref={scrollViewRef} contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scrollViewRef}
+        contentContainerStyle={styles.scrollContainer}
+        showsVerticalScrollIndicator={false}
+        overScrollMode="never"
+        removeClippedSubviews={false}
+      >
         
 
 
@@ -1606,53 +1802,160 @@ export default function FocusTab() {
           <View style={styles.inputSplitRow}>
             <View style={styles.inputColumn}>
               <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.duration')}</Text>
-              <View style={[styles.readOnlyInput, isPro && { backgroundColor: '#ffffff' }, isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' }]}>
-                <TextInput
-                  style={[styles.readOnlyInputText, isPro && { color: '#4a6c8c' }, isDarkMode && { color: '#FFFFFF' }, { flex: 1, padding: 0 }]}
-                  value={focusDurationMin.toString()}
-                  onChangeText={(val) => {
-                    const parsed = parseInt(val, 10);
-                    setFocusDurationMin(isNaN(parsed) ? 0 : parsed);
-                  }}
-                  keyboardType="number-pad"
-                  editable={isPro}
-                />
-                {!isPro && <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />}
-              </View>
+              <Pressable
+                onPress={() => {
+                  if (!isPro) {
+                    router.push('/paywall');
+                    return;
+                  }
+                  setDialTarget('focus');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('focus.duration')}: ${focusDurationMin} min`}
+                style={({ pressed }) => [
+                  styles.readOnlyInput,
+                  isPro && { backgroundColor: '#ffffff' },
+                  isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.readOnlyInputText,
+                    isPro && { color: '#0A1530' },
+                    isDarkMode && { color: '#FFFFFF' },
+                    { flex: 1, fontVariant: ['tabular-nums'] },
+                  ]}
+                >
+                  {focusDurationMin} min
+                </Text>
+                {isPro ? (
+                  <Ionicons name="chevron-down" size={14} color={isDarkMode ? '#8E95A9' : '#64748b'} />
+                ) : (
+                  <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />
+                )}
+              </Pressable>
             </View>
 
             <View style={styles.inputColumn}>
               <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.break')}</Text>
-              <View style={[styles.readOnlyInput, isPro && { backgroundColor: '#ffffff' }, isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' }]}>
-                <TextInput
-                  style={[styles.readOnlyInputText, isPro && { color: '#4a6c8c' }, isDarkMode && { color: '#FFFFFF' }, { flex: 1, padding: 0 }]}
-                  value={breakDurationMin.toString()}
-                  onChangeText={(val) => {
-                    const parsed = parseInt(val, 10);
-                    setBreakDurationMin(isNaN(parsed) ? 0 : parsed);
-                  }}
-                  keyboardType="number-pad"
-                  editable={isPro}
-                />
-                {!isPro && <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />}
-              </View>
+              <Pressable
+                onPress={() => {
+                  if (!isPro) {
+                    router.push('/paywall');
+                    return;
+                  }
+                  setDialTarget('break');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('focus.break')}: ${breakDurationMin} min`}
+                style={({ pressed }) => [
+                  styles.readOnlyInput,
+                  isPro && { backgroundColor: '#ffffff' },
+                  isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.readOnlyInputText,
+                    isPro && { color: '#0A1530' },
+                    isDarkMode && { color: '#FFFFFF' },
+                    { flex: 1, fontVariant: ['tabular-nums'] },
+                  ]}
+                >
+                  {breakDurationMin} min
+                </Text>
+                {isPro ? (
+                  <Ionicons name="chevron-down" size={14} color={isDarkMode ? '#8E95A9' : '#64748b'} />
+                ) : (
+                  <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />
+                )}
+              </Pressable>
             </View>
           </View>
 
-          <View style={styles.fullWidthInputColumn}>
-            <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.sets')}</Text>
-            <View style={[styles.readOnlyInput, isPro && { backgroundColor: '#ffffff' }, isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' }]}>
-              <TextInput
-                style={[styles.readOnlyInputText, isPro && { color: '#4a6c8c' }, isDarkMode && { color: '#FFFFFF' }, { flex: 1, padding: 0 }]}
-                value={totalSets.toString()}
-                onChangeText={(val) => {
-                  const parsed = parseInt(val, 10);
-                  setTotalSets(isNaN(parsed) ? 0 : parsed);
+          <View style={[styles.inputSplitRow, { marginBottom: 16 }]}>
+            <View style={styles.inputColumn}>
+              <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.sets')}</Text>
+              <Pressable
+                onPress={() => {
+                  if (!isPro) {
+                    router.push('/paywall');
+                    return;
+                  }
+                  setDialTarget('sets');
                 }}
-                keyboardType="number-pad"
-                editable={isPro}
-              />
-              {!isPro && <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('focus.sets')}: ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}`}
+                style={({ pressed }) => [
+                  styles.readOnlyInput,
+                  isPro && { backgroundColor: '#ffffff' },
+                  isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.readOnlyInputText,
+                    isPro && { color: '#0A1530' },
+                    isDarkMode && { color: '#FFFFFF' },
+                    { flex: 1, fontVariant: ['tabular-nums'] },
+                  ]}
+                >
+                  {totalSets} {totalSets === 1 ? 'set' : 'sets'}
+                </Text>
+                {isPro ? (
+                  <Ionicons name="chevron-down" size={14} color={isDarkMode ? '#8E95A9' : '#64748b'} />
+                ) : (
+                  <Ionicons name="lock-closed" size={14} color={isDarkMode ? '#8E95A9' : '#94a3b8'} />
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.inputColumn}>
+              <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>Task</Text>
+              <Pressable
+                onPress={() => {
+                  setTaskPickerOpen(true);
+                  void fetchFocusTasks(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Select Focus Task"
+                style={({ pressed }) => [
+                  styles.readOnlyInput,
+                  { backgroundColor: '#ffffff' },
+                  isDarkMode && { backgroundColor: '#0B1021', borderColor: '#222A41' },
+                  selectedTask && {
+                    borderColor: isDarkMode ? 'rgba(55, 129, 252, 0.5)' : 'rgba(25, 81, 252, 0.35)',
+                  },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[
+                    styles.readOnlyInputText,
+                    {
+                      flex: 1,
+                      color: selectedTask
+                        ? isDarkMode
+                          ? '#FFFFFF'
+                          : '#0A1530'
+                        : isDarkMode
+                        ? '#64748B'
+                        : '#94A3B8',
+                    },
+                  ]}
+                >
+                  {selectedTask ? selectedTask.title : 'No task'}
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={isDarkMode ? '#8E95A9' : '#64748b'} />
+              </Pressable>
             </View>
           </View>
 
@@ -1896,149 +2199,342 @@ export default function FocusTab() {
 
     {/* Full-screen Pomodoro View — fills screen and covers tab bar with zero native UIViewController collisions */}
     {isTimerRunning && (
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, zIndex: 9999, elevation: 10 }]}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, justifyContent: 'center', alignItems: 'center' }}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: -gutterLeft,
+          right: -gutterRight,
+          backgroundColor: theme.background,
+          zIndex: 9999,
+          elevation: 10,
+        }}
+      >
+      <SafeAreaView style={{ flex: 1, backgroundColor: 'transparent', justifyContent: 'center', alignItems: 'center' }}>
         {activeView === 'pomodoro' || (activeView === 'break' && showBlockingStrip) ? (
-          <View
-            style={[
-              styles.timerContent,
-              showBlockingStrip && !isLandscape && (isCompactHeight ? styles.timerContentCompact : styles.timerContentWithStrip),
-              isLandscape && styles.timerContentLandscape,
-            ]}
-          >
-            {/* Top section: Pill Header Indicator + Set Tracker */}
-            <View style={[styles.timerTopHeader, isLandscape && styles.timerTopHeaderLandscape]}>
-              <View
-                style={[
-                  styles.focusPill,
-                  activeView === 'break'
-                    ? {
-                        backgroundColor: isDarkMode ? 'rgba(55, 129, 252, 0.14)' : '#cbe9fd',
-                        borderColor: isDarkMode ? 'rgba(203, 233, 253, 0.35)' : '#3781fc',
-                      }
-                    : {
-                        backgroundColor: isDarkMode ? 'rgba(25, 81, 252, 0.22)' : '#1951fc',
-                        borderColor: isDarkMode ? '#3781fc' : '#1951fc',
-                      },
-                  isLandscape && styles.focusPillLandscape,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.focusPillText,
-                    activeView === 'break'
-                      ? { color: isDarkMode ? '#cbe9fd' : '#03195b' }
-                      : { color: isDarkMode ? '#cbe9fd' : '#FFFFFF' },
-                    isLandscape && styles.focusPillTextLandscape,
-                  ]}
+          <>
+            {isTablet && (
+              <View pointerEvents="none" style={styles.tabletSweepLayer}>
+                <Svg
+                  width={width}
+                  height={height}
+                  viewBox={`0 0 ${width} ${height}`}
+                  style={StyleSheet.absoluteFill}
+                  pointerEvents="none"
                 >
-                  {activeView === 'break' ? 'BREAK TIME' : t('focus.focusTime')}
-                </Text>
+                  <Defs>
+                    <SvgRadialGradient
+                      id="tabletAmbientGlow"
+                      cx={String(width * 0.5)}
+                      cy={String(height * 0.5)}
+                      r={String(ambientRadius)}
+                      rx={String(ambientRadius)}
+                      ry={String(ambientRadius)}
+                      fx={String(width * 0.5)}
+                      fy={String(height * 0.5)}
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <Stop
+                        offset="0%"
+                        stopColor={isDarkMode ? '#1951fc' : '#3781fc'}
+                        stopOpacity={isDarkMode ? '0.12' : '0.12'}
+                      />
+                      <Stop
+                        offset="55%"
+                        stopColor={isDarkMode ? '#0b2cb1' : '#3781fc'}
+                        stopOpacity={isDarkMode ? '0.05' : '0.04'}
+                      />
+                      <Stop
+                        offset="100%"
+                        stopColor={isDarkMode ? '#08090C' : '#F4F6FA'}
+                        stopOpacity="0"
+                      />
+                    </SvgRadialGradient>
+                  </Defs>
+                  <Rect x={0} y={0} width={width} height={height} fill="url(#tabletAmbientGlow)" />
+                </Svg>
               </View>
-              <Text style={[styles.setTrackerText, isDarkMode ? { color: '#8E95A9' } : { color: '#64748b' }, isLandscape && styles.setTrackerTextLandscape]}>
-                {t('focus.setCount', { current: currentSet, total: totalSets })}
-              </Text>
-            </View>
-
-            {/* Middle section: Seamless Feathered Blue Radial Gradient Dial with centered countdown digits */}
-            <View
-              pointerEvents="none"
-              style={isLandscape ? styles.dialContainerLandscape : [styles.dialContainerPortrait, showBlockingStrip && styles.dialFlex]}
-            >
-              <SeamlessRadialTimerDial
-                progress={activeView === 'break' ? 1 - timeLeft / Math.max(1, breakDuration) : progress}
-                size={showBlockingStrip && !isLandscape ? stripDialSize : dialSize}
-                isDark={isDarkMode}
-              >
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit={false}
-                  style={[
-                    styles.hugeTimerDisplay,
-                    {
-                      color: isDarkMode ? '#FFFFFF' : '#0A1530',
-                    },
-                    isLandscape && styles.hugeTimerDisplayLandscape,
-                  ]}
-                >
-                  {formatTimerString(timeLeft)}
-                </Text>
-              </SeamlessRadialTimerDial>
-            </View>
-
-            {/* Blocking bar and buttons share one container so their edges line up exactly */}
-            <View style={isLandscape ? undefined : [styles.sessionActions, { paddingBottom: insets.bottom + 28 }]}>
-            {showBlockingStrip && !isLandscape && (
-              <BlockingStatusStrip
-                isBreak={activeView === 'break'}
-                isPaused={activeView === 'pomodoro' && !timerRunning}
-                timeLeftSec={timeLeft}
-                onAutoEnd={handleEndFocusSession}
-              />
             )}
 
-            {/* Bottom section: Media Buttons Row Controls (strictness rules decide what's allowed) */}
-            <View style={[styles.timerControlsRow, isLandscape && styles.timerControlsRowLandscape]}>
-              {sessionRulesLevel === 'locked' &&
-              timerRunning &&
-              timeLeft > 0 &&
-              (!endTimeMsRef.current || Date.now() < endTimeMsRef.current) ? (
-                <View style={[styles.resetBtn, styles.lockedUntilBtn, isDarkMode && styles.sessionBtnDark]}>
-                  <Text style={[styles.resetBtnText, isDarkMode && { color: '#9AA0B4' }]}>
-                    Locked until {lockedUntilLabel}
+            <View
+              style={[
+                styles.timerContent,
+                isTablet && [
+                  styles.timerContentTablet,
+                  {
+                    gap: isLandscape ? 24 : 36,
+                    paddingTop: Math.max(insets.top, 24),
+                    paddingBottom: Math.max(insets.bottom, 24),
+                  },
+                ],
+                !isTablet && showBlockingStrip && !isLandscape && (isCompactHeight ? styles.timerContentCompact : styles.timerContentWithStrip),
+                isPhoneLandscape && styles.timerContentLandscape,
+              ]}
+            >
+              {/* Top section: Pill Header Indicator + Set Tracker */}
+              <View style={[styles.timerTopHeader, isPhoneLandscape && styles.timerTopHeaderLandscape]}>
+                <View
+                  style={[
+                    styles.focusPill,
+                    isTablet && styles.focusPillTablet,
+                    activeView === 'break'
+                      ? {
+                          backgroundColor: isDarkMode ? 'rgba(55, 129, 252, 0.14)' : '#cbe9fd',
+                          borderColor: isDarkMode ? 'rgba(203, 233, 253, 0.35)' : '#3781fc',
+                        }
+                      : {
+                          backgroundColor: isDarkMode ? 'rgba(25, 81, 252, 0.22)' : '#1951fc',
+                          borderColor: isDarkMode ? '#3781fc' : '#1951fc',
+                        },
+                    isPhoneLandscape && styles.focusPillLandscape,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.focusPillText,
+                      isTablet && styles.focusPillTextTablet,
+                      activeView === 'break'
+                        ? { color: isDarkMode ? '#cbe9fd' : '#03195b' }
+                        : { color: isDarkMode ? '#cbe9fd' : '#FFFFFF' },
+                      isPhoneLandscape && styles.focusPillTextLandscape,
+                    ]}
+                  >
+                    {activeView === 'break'
+                      ? 'BREAK TIME'
+                      : !timerRunning
+                      ? 'PAUSED'
+                      : t('focus.focusTime')}
                   </Text>
                 </View>
-              ) : (
-                <>
-                  <TactilePressable
-                    style={[styles.pauseBtn, isDarkMode && styles.sessionBtnDark, isLandscape && styles.controlBtnLandscape]}
-                    onPress={activeView === 'break' ? skipBreak : timerRunning ? pauseTimer : resumeTimer}
-                    hitSlop={8}
+                <Text
+                  style={[
+                    styles.setTrackerText,
+                    isTablet && styles.setTrackerTextTablet,
+                    isDarkMode ? { color: '#8E95A9' } : { color: '#64748b' },
+                    isPhoneLandscape && styles.setTrackerTextLandscape,
+                  ]}
+                >
+                  {t('focus.setCount', { current: currentSet, total: totalSets })}
+                </Text>
+                {selectedTask ? (
+                  <View
+                    style={[
+                      styles.activeTaskPill,
+                      {
+                        backgroundColor: isDarkMode ? 'rgba(55, 129, 252, 0.12)' : 'rgba(25, 81, 252, 0.08)',
+                        borderColor: isDarkMode ? 'rgba(147, 197, 253, 0.25)' : 'rgba(25, 81, 252, 0.2)',
+                      },
+                    ]}
                   >
-                    <Text style={[styles.pauseBtnText, isDarkMode && { color: '#FFFFFF' }, isLandscape && styles.controlBtnTextLandscape]}>
-                      {activeView === 'break' ? t('focus.skip') : timerRunning ? t('focus.pause') : t('focus.resume')}
+                    <Ionicons name="checkmark-circle-outline" size={13} color={isDarkMode ? '#93C5FD' : '#1951fc'} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.activeTaskPillText, { color: isDarkMode ? '#93C5FD' : '#1951fc' }]}
+                    >
+                      {selectedTask.title}
                     </Text>
-                  </TactilePressable>
+                  </View>
+                ) : null}
+              </View>
 
-                  <TactilePressable
-                    style={[styles.resetBtn, isDarkMode && styles.sessionBtnDark, isLandscape && styles.controlBtnLandscape]}
-                    onPress={requestEndSession}
-                    hitSlop={8}
+              {/* Middle section: Seamless Feathered Blue Radial Gradient Dial with centered countdown digits */}
+              <View
+                pointerEvents="none"
+                style={
+                  isTablet
+                    ? styles.tabletTimerHero
+                    : isPhoneLandscape
+                    ? styles.dialContainerLandscape
+                    : [styles.dialContainerPortrait, showBlockingStrip && styles.dialFlex]
+                }
+              >
+                <SeamlessRadialTimerDial
+                  progress={activeView === 'break' ? 1 - timeLeft / Math.max(1, breakDuration) : progress}
+                  size={isTablet ? tabletDialSize : showBlockingStrip && !isLandscape ? stripDialSize : dialSize}
+                  isDark={isDarkMode}
+                >
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit={false}
+                    style={[
+                      styles.hugeTimerDisplay,
+                      {
+                        color: isDarkMode ? '#FFFFFF' : '#0A1530',
+                      },
+                      isTablet && {
+                        fontSize: tabletDigitSize,
+                        lineHeight: tabletDigitLineHeight,
+                        letterSpacing: -1.5,
+                      },
+                      isPhoneLandscape && styles.hugeTimerDisplayLandscape,
+                    ]}
                   >
-                    <Text style={[styles.resetBtnText, isDarkMode && { color: '#FFFFFF' }, isLandscape && styles.controlBtnTextLandscape]}>
-                      End
-                    </Text>
-                  </TactilePressable>
-                </>
+                    {formatTimerString(timeLeft)}
+                  </Text>
+                </SeamlessRadialTimerDial>
+              </View>
+
+              {/* Blocking bar and buttons share one container so their edges line up exactly */}
+              <View
+                style={
+                  isTablet
+                    ? styles.tabletSessionActions
+                    : isPhoneLandscape
+                    ? undefined
+                    : [styles.sessionActions, { paddingBottom: insets.bottom + 28 }]
+                }
+              >
+              {showBlockingStrip && (isTablet || !isLandscape) && (
+                <BlockingStatusStrip
+                  isBreak={activeView === 'break'}
+                  isPaused={activeView === 'pomodoro' && !timerRunning}
+                  timeLeftSec={timeLeft}
+                  onAutoEnd={handleEndFocusSession}
+                />
               )}
+
+              {/* Bottom section: Media Buttons Row Controls (strictness rules decide what's allowed) */}
+              <View
+                style={[
+                  styles.timerControlsRow,
+                  sessionRulesLevel === 'locked' && timeLeft > 0 && { gap: 12 },
+                  isTablet && styles.timerControlsRowTablet,
+                  isPhoneLandscape && styles.timerControlsRowLandscape,
+                ]}
+              >
+                {sessionRulesLevel === 'locked' && timeLeft > 0 ? (
+                  <>
+                    <TactilePressable
+                      style={[
+                        styles.lockedActionPill,
+                        isTablet && styles.tabletSessionBtn,
+                        isDarkMode && styles.sessionBtnDark,
+                        !timerRunning && activeView !== 'break' && styles.resumeHighlightBtn,
+                        isPhoneLandscape && styles.controlBtnLandscape,
+                      ]}
+                      onPress={activeView === 'break' ? skipBreak : timerRunning ? pauseTimer : resumeTimer}
+                      hitSlop={8}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.lockedActionPillText,
+                          isTablet && styles.tabletSessionBtnText,
+                          isDarkMode && { color: '#FFFFFF' },
+                          !timerRunning && activeView !== 'break' && { color: '#FFFFFF' },
+                          isPhoneLandscape && styles.controlBtnTextLandscape,
+                        ]}
+                      >
+                        {activeView === 'break' ? t('focus.skip') : timerRunning ? t('focus.pause') : t('focus.resume')}
+                      </Text>
+                    </TactilePressable>
+
+                    <View
+                      style={[
+                        styles.lockedActionPill,
+                        isTablet && styles.tabletSessionBtn,
+                        isDarkMode && styles.sessionBtnDark,
+                        isPhoneLandscape && styles.controlBtnLandscape,
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.lockedActionPillText,
+                          isTablet && styles.tabletSessionBtnText,
+                          isDarkMode && { color: '#FFFFFF' },
+                          isPhoneLandscape && styles.controlBtnTextLandscape,
+                        ]}
+                      >
+                        {timerRunning ? `Until ${lockedUntilLabel}` : 'Paused · Locked'}
+                      </Text>
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <TactilePressable
+                      style={[
+                        styles.pauseBtn,
+                        isTablet && styles.tabletSessionBtn,
+                        isDarkMode && styles.sessionBtnDark,
+                        isPhoneLandscape && styles.controlBtnLandscape,
+                      ]}
+                      onPress={activeView === 'break' ? skipBreak : timerRunning ? pauseTimer : resumeTimer}
+                      hitSlop={8}
+                    >
+                      <Text
+                        style={[
+                          styles.pauseBtnText,
+                          isTablet && styles.tabletSessionBtnText,
+                          isDarkMode && { color: '#FFFFFF' },
+                          isPhoneLandscape && styles.controlBtnTextLandscape,
+                        ]}
+                      >
+                        {activeView === 'break' ? t('focus.skip') : timerRunning ? t('focus.pause') : t('focus.resume')}
+                      </Text>
+                    </TactilePressable>
+
+                    <TactilePressable
+                      style={[
+                        styles.resetBtn,
+                        isTablet && styles.tabletSessionBtn,
+                        isDarkMode && styles.sessionBtnDark,
+                        isPhoneLandscape && styles.controlBtnLandscape,
+                      ]}
+                      onPress={requestEndSession}
+                      hitSlop={8}
+                    >
+                      <Text
+                        style={[
+                          styles.resetBtnText,
+                          isTablet && styles.tabletSessionBtnText,
+                          isDarkMode && { color: '#FFFFFF' },
+                          isPhoneLandscape && styles.controlBtnTextLandscape,
+                        ]}
+                      >
+                        End
+                      </Text>
+                    </TactilePressable>
+                  </>
+                )}
+              </View>
+              </View>
             </View>
-            </View>
-          </View>
+          </>
         ) : (
-          <View style={[styles.breakContent, isLandscape && styles.breakContentLandscape, { width: '100%', alignItems: 'center', justifyContent: 'center' }]}>
-            <Text style={[styles.breakHeaderTitle, isDarkMode ? { color: '#FFFFFF' } : { color: '#4a6c8c' }, isLandscape && styles.breakHeaderTitleLandscape]}>
+          <View style={[styles.breakContent, isPhoneLandscape && styles.breakContentLandscape, { width: '100%', alignItems: 'center', justifyContent: 'center' }]}>
+            <Text style={[styles.breakHeaderTitle, isDarkMode ? { color: '#FFFFFF' } : { color: '#4a6c8c' }, isPhoneLandscape && styles.breakHeaderTitleLandscape]}>
               {t('focus.wellDone')}
             </Text>
-            <Text style={[styles.breakSubtitle, isDarkMode ? { color: '#8E95A9' } : { color: '#1e293b' }, isLandscape && styles.breakSubtitleLandscape]}>
+            <Text style={[styles.breakSubtitle, isDarkMode ? { color: '#8E95A9' } : { color: '#1e293b' }, isPhoneLandscape && styles.breakSubtitleLandscape]}>
               {t('focus.setComplete', { current: currentSet, total: totalSets })}
             </Text>
-            <Text style={[styles.breakLabelText, isDarkMode ? { color: '#8E95A9' } : { color: '#64748b' }, isLandscape && styles.breakLabelTextLandscape]}>
+            <Text style={[styles.breakLabelText, isDarkMode ? { color: '#8E95A9' } : { color: '#64748b' }, isPhoneLandscape && styles.breakLabelTextLandscape]}>
               {t('focus.nextSessionIn')}
             </Text>
 
             {/* Break Massive Digit Timer */}
-            <Text style={[styles.breakTimerDisplay, isDarkMode ? { color: '#FFFFFF' } : { color: '#1E2229' }, isLandscape && styles.breakTimerDisplayLandscape]}>
+            <Text
+              style={[
+                styles.breakTimerDisplay,
+                { fontVariant: ['tabular-nums'] },
+                isTablet && { fontSize: tabletDigitSize, lineHeight: tabletDigitLineHeight, marginBottom: 36 },
+                isDarkMode ? { color: '#FFFFFF' } : { color: '#1E2229' },
+                isPhoneLandscape && styles.breakTimerDisplayLandscape,
+              ]}
+            >
               {formatTimerString(timeLeft)}
             </Text>
 
             {/* Controls button row */}
-            <View style={styles.breakControlsRow}>
-              <TouchableOpacity style={[styles.skipBtn, isDarkMode && { backgroundColor: '#151B2E' }]} onPress={skipBreak} activeOpacity={0.8}>
-                <Text style={[styles.skipBtnText, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.skip')}</Text>
+            <View style={[styles.breakControlsRow, isTablet && { maxWidth: 440, paddingHorizontal: 20 }]}>
+              <TouchableOpacity style={[styles.skipBtn, isTablet && styles.tabletSessionBtn, isDarkMode && { backgroundColor: '#151B2E' }]} onPress={skipBreak} activeOpacity={0.8}>
+                <Text style={[styles.skipBtnText, isTablet && styles.tabletSessionBtnText, isDarkMode && { color: '#FFFFFF' }]}>{t('focus.skip')}</Text>
               </TouchableOpacity>
               
-              <TouchableOpacity style={styles.backBtn} onPress={requestEndSession} activeOpacity={0.8}>
-                <Text style={styles.backBtnText}>{t('focus.back')}</Text>
+              <TouchableOpacity style={[styles.backBtn, isTablet && styles.tabletSessionBtn]} onPress={requestEndSession} activeOpacity={0.8}>
+                <Text style={[styles.backBtnText, isTablet && styles.tabletSessionBtnText]}>{t('focus.back')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -2081,6 +2577,47 @@ export default function FocusTab() {
         onClose={() => setConfirmEndEarly(false)}
       />
     )}
+
+    {/* Tide-style horizontal dial picker for Focus / Break / Sets */}
+    <DurationDialModal
+      visible={dialTarget !== null}
+      title={
+        dialTarget === 'break'
+          ? t('focus.break')
+          : dialTarget === 'sets'
+          ? t('focus.sets')
+          : t('focus.duration')
+      }
+      value={
+        dialTarget === 'break'
+          ? breakDurationMin
+          : dialTarget === 'sets'
+          ? totalSets
+          : focusDurationMin
+      }
+      min={1}
+      max={dialTarget === 'break' ? 60 : dialTarget === 'sets' ? 12 : 180}
+      unitSingular={dialTarget === 'sets' ? 'set' : 'min'}
+      unitPlural={dialTarget === 'sets' ? 'sets' : 'min'}
+      isDarkMode={isDarkMode}
+      onSelect={(val) => {
+        if (dialTarget === 'break') setBreakDurationMin(val);
+        else if (dialTarget === 'sets') setTotalSets(val);
+        else if (dialTarget === 'focus') setFocusDurationMin(val);
+      }}
+      onClose={() => setDialTarget(null)}
+    />
+
+    {/* Focus Task selector sheet */}
+    <TaskPickerModal
+      visible={taskPickerOpen}
+      tasks={focusTasks}
+      loading={loadingFocusTasks}
+      selectedTaskId={selectedTask?.id ?? null}
+      isDarkMode={isDarkMode}
+      onSelect={(task) => setSelectedTask(task)}
+      onClose={() => setTaskPickerOpen(false)}
+    />
 
     {/* Countdown Form overlay slider state sheets */}
     <Modal
@@ -2383,6 +2920,7 @@ const styles = StyleSheet.create({
   },
   inputColumn: {
     flex: 1,
+    minWidth: 0,
   },
   fullWidthInputColumn: {
     width: '100%',
@@ -2742,6 +3280,24 @@ const styles = StyleSheet.create({
     paddingBottom: 64,
     paddingHorizontal: 24,
   },
+  tabletSweepLayer: {
+    ...(StyleSheet.absoluteFill as object),
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  timerContentTablet: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  tabletTimerHero: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   timerTopHeader: {
     alignItems: 'center',
   },
@@ -2777,6 +3333,11 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     marginBottom: 8,
   },
+  focusPillTablet: {
+    paddingHorizontal: 22,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
   focusPillLandscape: {
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -2790,6 +3351,10 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     textTransform: 'uppercase',
   },
+  focusPillTextTablet: {
+    fontSize: 13.5,
+    letterSpacing: 1.4,
+  },
   focusPillTextLandscape: {
     fontSize: 10,
     fontWeight: '700',
@@ -2800,6 +3365,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginBottom: 8,
+  },
+  setTrackerTextTablet: {
+    fontSize: 15.5,
+    marginBottom: 0,
   },
   hugeTimerDisplay: {
     fontSize: 68,
@@ -2859,6 +3428,26 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 316,
     alignSelf: 'center',
+  },
+  tabletSessionActions: {
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    gap: 16,
+  },
+  timerControlsRowTablet: {
+    gap: 14,
+  },
+  tabletSessionBtn: {
+    flex: 1,
+    minHeight: 54,
+    height: 54,
+    borderRadius: 18,
+  },
+  tabletSessionBtnText: {
+    fontSize: 16,
+    fontWeight: '600',
   },
   sessionBtnDark: {
     backgroundColor: '#111521',
@@ -3031,5 +3620,69 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(74, 108, 140, 0.1)',
     textShadowOffset: { width: 0, height: 4 },
     textShadowRadius: 8,
+  },
+  taskSelectorCard: {
+    marginTop: 12,
+    marginBottom: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  taskSelectorTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  taskSelectorLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+    marginBottom: 2,
+  },
+  taskSelectorValue: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  activeTaskPill: {
+    marginTop: 8,
+    maxWidth: '88%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  activeTaskPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  resumeHighlightBtn: {
+    backgroundColor: '#1951fc',
+    borderColor: '#3781fc',
+  },
+  lockedActionPill: {
+    flex: 1,
+    minWidth: 0,
+    height: 50,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    backgroundColor: '#FFFFFF',
+    borderColor: 'rgba(15, 23, 42, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lockedActionPillText: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.1,
   },
 });

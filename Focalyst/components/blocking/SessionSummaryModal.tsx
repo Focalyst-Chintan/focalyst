@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Animated, Easing, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Animated, Easing, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { cardShadow, type, useBlockingTheme, useReduceMotion } from '../../constants/blockingTheme';
@@ -97,6 +97,22 @@ function ProTeaser() {
   );
 }
 
+function isCleanSession(r: BlockingSessionRecord): boolean {
+  return r.attemptsCount === 0 && r.unlocksCount === 0;
+}
+
+/** Consecutive clean sessions ending with `current` (newest first). */
+function computeCleanStreak(records: BlockingSessionRecord[], current: BlockingSessionRecord): number {
+  if (!isCleanSession(current)) return 0;
+  const ordered = [...records.filter((r) => r.id !== current.id), current].sort((a, b) => b.endedAt - a.endedAt);
+  let streak = 0;
+  for (const r of ordered) {
+    if (!isCleanSession(r)) break;
+    streak += 1;
+  }
+  return Math.max(1, streak);
+}
+
 /** S12. Shown after a Pomodoro (or a standalone quick block) with blocking ends. */
 export function SessionSummaryModal({
   record,
@@ -108,6 +124,28 @@ export function SessionSummaryModal({
   onStartNext: () => void;
   onViewInsights: () => void;
   onClose: () => void;
+}) {
+  return (
+    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <SessionSummaryContent
+          record={record}
+          onStartNext={onStartNext}
+          onViewInsights={onViewInsights}
+        />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function SessionSummaryContent({
+  record,
+  onStartNext,
+  onViewInsights,
+}: {
+  record: BlockingSessionRecord;
+  onStartNext: () => void;
+  onViewInsights: () => void;
 }) {
   const { c, isDark } = useBlockingTheme();
   const insets = useSafeAreaInsets();
@@ -133,71 +171,90 @@ export function SessionSummaryModal({
   const maxBar = Math.max(1, ...week.days);
   const insight = patternInsight(history);
   const top = topApps([record], 1)[0];
+  const clean = isCleanSession(record);
+  const cleanStreak = computeCleanStreak(history, record);
   const reasons = unlockReasonsLine(record);
   const change =
     week.hasLastWeek && week.lastWeek > 0 ? Math.round(((week.thisWeek - week.lastWeek) / week.lastWeek) * 100) : null;
+  // Guard against transient 0 top inset in fullScreen iOS modals before native measurement.
+  const topInset = insets.top > 0 ? insets.top : Platform.OS === 'ios' ? 44 : 16;
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      {/* SafeAreaView reports no insets inside a full-screen Modal, so pad with the hook's insets. */}
-      <View style={[styles.root, { backgroundColor: c.bg, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
-        <ScrollView contentContainerStyle={[styles.content, column]} showsVerticalScrollIndicator={false}>
-          <View style={{ alignItems: 'center', marginTop: 24 }}>
-            <ProgressRing {...RING_SIZES.summary} progress={1} animateIn>
-              <Ionicons name="checkmark" size={36} color={c.accent} />
-            </ProgressRing>
-            <Text style={[type.overline, { color: c.textSecondary, marginTop: 12 }]}>Session complete</Text>
-            <Text style={[type.setupTitle, styles.center, { color: c.textPrimary, marginTop: 4 }]}>
-              {record.focusMinutes} {record.focusMinutes === 1 ? 'minute' : 'minutes'} of focus
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: c.bg, paddingTop: topInset, paddingLeft: insets.left, paddingRight: insets.right },
+      ]}
+    >
+      <ScrollView contentContainerStyle={[styles.content, column]} showsVerticalScrollIndicator={false}>
+        <View style={{ alignItems: 'center', marginTop: 24 }}>
+          <ProgressRing {...RING_SIZES.summary} progress={1} animateIn>
+            <Ionicons name="checkmark" size={36} color={c.accent} />
+          </ProgressRing>
+          <Text style={[type.overline, { color: c.textSecondary, marginTop: 12 }]}>Session complete</Text>
+          <Text style={[type.setupTitle, styles.center, { color: c.textPrimary, marginTop: 4 }]}>
+            {record.focusMinutes} {record.focusMinutes === 1 ? 'minute' : 'minutes'} of focus
+          </Text>
+          {record.endedEarly && (
+            <Text style={[type.secondary, styles.center, { color: c.textSecondary, marginTop: 4 }]}>
+              {quick ? 'Quick block ended early' : `Ended after set ${record.completedSets} of ${record.plannedSets}`}
             </Text>
-            {record.endedEarly && (
-              <Text style={[type.secondary, styles.center, { color: c.textSecondary, marginTop: 4 }]}>
-                {quick ? 'Quick block ended early' : `Ended after set ${record.completedSets} of ${record.plannedSets}`}
-              </Text>
-            )}
-            <Text style={[type.secondary, type.tabular, styles.center, { color: c.textSecondary, marginTop: 4 }]}>
-              {quick ? 'Quick block' : `${record.completedSets} of ${record.plannedSets} sets`} · {record.attemptsCount}{' '}
-              {record.attemptsCount === 1 ? 'attempt' : 'attempts'} blocked
-            </Text>
-          </View>
+          )}
+          <Text style={[type.secondary, type.tabular, styles.center, { color: c.textSecondary, marginTop: 4 }]}>
+            {quick ? 'Quick block' : `${record.completedSets} of ${record.plannedSets} sets`} · {record.attemptsCount}{' '}
+            {record.attemptsCount === 1 ? 'attempt' : 'attempts'} blocked
+          </Text>
+        </View>
 
-          <View style={styles.grid}>
-            {quick ? (
-              <StatTile index={0} icon="timer-outline" label="minutes blocked" value={record.focusMinutes} />
-            ) : (
-              <StatTile
-                index={0}
-                icon="timer-outline"
-                label="sets completed"
-                value={
-                  <Text style={[type.statNumber, { color: c.textPrimary }]}>
-                    {record.completedSets}/{record.plannedSets}
-                  </Text>
-                }
-              />
-            )}
-            <StatTile index={1} icon="shield-half-outline" label="attempts blocked" value={record.attemptsCount} />
+        <View style={styles.grid}>
+          {quick ? (
+            <StatTile index={0} icon="timer-outline" label="minutes blocked" value={record.focusMinutes} />
+          ) : (
             <StatTile
-              index={2}
-              icon="lock-open-outline"
-              label={record.unlocksCount === 1 ? 'unlock used' : 'unlocks used'}
-              value={record.unlocksCount}
-            />
-            <StatTile
-              index={3}
-              icon="flame-outline"
-              label={top ? `${top.app} · ${top.count} ${top.count === 1 ? 'try' : 'tries'}` : 'Clean session'}
+              index={0}
+              icon="timer-outline"
+              label="sets completed"
               value={
-                top?.appKey ? (
-                  <AppIcon packageName={top.appKey} size={28} />
-                ) : top ? (
-                  top.count
-                ) : (
-                  <Text style={[type.statNumber, { color: c.textPrimary }]}>0</Text>
-                )
+                <Text style={[type.statNumber, { color: c.textPrimary }]}>
+                  {record.completedSets}/{record.plannedSets}
+                </Text>
               }
             />
-          </View>
+          )}
+          <StatTile index={1} icon="shield-half-outline" label="attempts blocked" value={record.attemptsCount} />
+          <StatTile
+            index={2}
+            icon="lock-open-outline"
+            label={record.unlocksCount === 1 ? 'unlock used' : 'unlocks used'}
+            value={record.unlocksCount}
+          />
+          <StatTile
+            index={3}
+            icon="flame-outline"
+            label={
+              top
+                ? `${top.app} · ${top.count} ${top.count === 1 ? 'try' : 'tries'}`
+                : clean
+                  ? cleanStreak === 1
+                    ? 'clean session'
+                    : 'clean streak'
+                  : record.attemptsCount === 1
+                    ? 'blocked try'
+                    : 'blocked tries'
+            }
+            value={
+              top?.appKey ? (
+                <AppIcon packageName={top.appKey} size={28} />
+              ) : top ? (
+                top.count
+              ) : clean ? (
+                cleanStreak
+              ) : (
+                record.attemptsCount
+              )
+            }
+          />
+        </View>
 
           {!isPro && <ProTeaser />}
 
@@ -278,12 +335,11 @@ export function SessionSummaryModal({
           )}
         </ScrollView>
 
-        <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }, column]}>
-          <PrimaryButton label="Start next session" onPress={onStartNext} />
-          <TextButton label="View in Insights" onPress={onViewInsights} />
-        </View>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }, column]}>
+        <PrimaryButton label="Start next session" onPress={onStartNext} />
+        <TextButton label="View in Insights" onPress={onViewInsights} />
       </View>
-    </Modal>
+    </View>
   );
 }
 

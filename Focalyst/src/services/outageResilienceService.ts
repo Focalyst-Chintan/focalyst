@@ -49,7 +49,7 @@ const DEFAULT_REMOTE_CONFIG: RemoteOutageConfig = {
   title: 'Sync is paused',
   shortBannerText: "Can't reach Focalyst right now",
   explainer:
-    "We can't reach Focalyst's servers right now. You can keep using the app; anything you add is saved on this iPhone and will sync automatically when the connection is back.",
+    "We can't reach Focalyst's servers right now. You can keep using the app; anything you add is saved on this phone and will sync automatically when the connection is back.",
   eta: 'Checking connection automatically every 60 seconds',
 };
 
@@ -67,6 +67,7 @@ let currentState: OutageState = {
 };
 
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let offlineDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let supabaseClientRef: any = null;
 let appStateSubscription: any = null;
 let netInfoUnsubscribe: (() => void) | null = null;
@@ -133,11 +134,36 @@ function recordSupabaseFailure(source: string, error: CheckError) {
   }
 }
 
+function clearOfflineDebounce() {
+  if (offlineDebounceTimer) {
+    clearTimeout(offlineDebounceTimer);
+    offlineDebounceTimer = null;
+  }
+}
+
+function setOfflineState(offline: boolean) {
+  if (offline === currentState.isOffline) return;
+  currentState.isOffline = offline;
+  // Failures while offline say nothing about the servers.
+  consecutiveFailures = 0;
+  firstFailureAt = null;
+  notifyListeners();
+}
+
 function recordSupabaseSuccess() {
   consecutiveFailures = 0;
   firstFailureAt = null;
+  clearOfflineDebounce();
+  let changed = false;
+  if (currentState.isOffline) {
+    currentState.isOffline = false;
+    changed = true;
+  }
   if (currentState.isOutage && !currentState.remoteConfig.forceOutageBanner) {
     currentState.isOutage = false;
+    changed = true;
+  }
+  if (changed) {
     notifyListeners();
   }
 }
@@ -168,30 +194,67 @@ export async function initOutageResilience(supabaseClient: any) {
   if (!appStateSubscription) {
     appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        const now = Date.now();
-        if (isResumeHealthCheckInFlight || now - lastResumeHealthCheck < 15000) {
-          return;
-        }
-        isResumeHealthCheckInFlight = true;
-        lastResumeHealthCheck = now;
-        checkBackendHealthAndSync().finally(() => {
-          isResumeHealthCheckInFlight = false;
-        });
+        void (async () => {
+          const net = await NetInfo.fetch().catch(() => null);
+          if (net) {
+            if (net.isConnected === false) {
+              clearOfflineDebounce();
+              setOfflineState(true);
+            } else if (net.isInternetReachable !== false) {
+              clearOfflineDebounce();
+              setOfflineState(false);
+            }
+          }
+
+          const now = Date.now();
+          const needsRecoveryCheck = currentState.isOffline || currentState.isOutage;
+          if (isResumeHealthCheckInFlight || (!needsRecoveryCheck && now - lastResumeHealthCheck < 15000)) {
+            return;
+          }
+          isResumeHealthCheckInFlight = true;
+          lastResumeHealthCheck = now;
+          try {
+            await checkBackendHealthAndSync();
+          } finally {
+            isResumeHealthCheckInFlight = false;
+          }
+        })();
       }
     });
   }
 
   if (!netInfoUnsubscribe) {
     netInfoUnsubscribe = NetInfo.addEventListener((netState) => {
-      // isInternetReachable is null until known; only a definite false means offline.
-      const offline = netState.isConnected === false || netState.isInternetReachable === false;
-      if (offline === currentState.isOffline) return;
-      currentState.isOffline = offline;
-      // Failures while offline say nothing about the servers.
-      consecutiveFailures = 0;
-      firstFailureAt = null;
-      notifyListeners();
-      if (!offline) void checkBackendHealthAndSync();
+      if (netState.isConnected === false) {
+        clearOfflineDebounce();
+        setOfflineState(true);
+        return;
+      }
+
+      if (netState.isInternetReachable === false) {
+        // Avoid false offline triggers during Wi-Fi -> 5G+ handoffs: debounce and verify backend reachability.
+        if (currentState.isOffline || offlineDebounceTimer) return;
+        offlineDebounceTimer = setTimeout(() => {
+          offlineDebounceTimer = null;
+          void (async () => {
+            const latest = await NetInfo.fetch().catch(() => null);
+            if (latest && latest.isConnected !== false && latest.isInternetReachable !== false) {
+              return;
+            }
+            const reachable = await checkBackendHealthAndSync();
+            if (!reachable) {
+              setOfflineState(true);
+            }
+          })();
+        }, 2000);
+        return;
+      }
+
+      clearOfflineDebounce();
+      if (currentState.isOffline) {
+        setOfflineState(false);
+        void checkBackendHealthAndSync();
+      }
     });
   }
 
@@ -223,7 +286,12 @@ function startCountdownLoop() {
   countdownTimer = setInterval(() => {
     if (AppState.currentState !== 'active') return;
 
-    if (!currentState.isOutage && currentState.pendingSyncCount === 0 && consecutiveFailures === 0) {
+    if (
+      !currentState.isOutage &&
+      !currentState.isOffline &&
+      currentState.pendingSyncCount === 0 &&
+      consecutiveFailures === 0
+    ) {
       currentState.secondsUntilNextCheck = CHECK_INTERVAL_SEC;
       return;
     }
@@ -341,13 +409,13 @@ export async function checkBackendHealthAndSync(): Promise<boolean> {
 
   await fetchExternalOutageMessage();
 
-  if (!supabaseClientRef || currentState.isOffline) {
+  if (!supabaseClientRef) {
     currentState.isCheckingNow = false;
     notifyListeners();
     return false;
   }
 
-  if (currentState.pendingSyncCount === 0) {
+  if (currentState.pendingSyncCount === 0 && !currentState.isOffline && !currentState.isOutage) {
     currentState.isCheckingNow = false;
     currentState.secondsUntilNextCheck = CHECK_INTERVAL_SEC;
     notifyListeners();
@@ -372,6 +440,7 @@ export async function checkBackendHealthAndSync(): Promise<boolean> {
     await flushOfflineMutationQueue();
 
     recordSupabaseSuccess();
+    currentState.isOffline = false;
     currentState.isOutage = Boolean(currentState.remoteConfig.forceOutageBanner);
     currentState.isCheckingNow = false;
     currentState.secondsUntilNextCheck = CHECK_INTERVAL_SEC;
@@ -418,6 +487,7 @@ export async function fetchWithOfflineCache<T>(
 
     if (data !== null && data !== undefined) {
       await AsyncStorage.setItem(storageKey, JSON.stringify(data));
+      recordSupabaseSuccess();
       if (currentState.isOutage && !currentState.remoteConfig.forceOutageBanner) {
         void checkBackendHealthAndSync();
       }

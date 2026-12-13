@@ -25,6 +25,8 @@ const TodoWidget = (rawProps: TodoWidgetProps, env?: WidgetEnv) => {
   const preset = props.preset ?? 'cobalt';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
   const isMedium = env?.widgetFamily === 'systemMedium';
+  const isLarge = env?.widgetFamily === 'systemLarge';
+  const isExtraLarge = env?.widgetFamily === 'systemExtraLarge';
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, alpha: number) => `rgba(${rgb}, ${alpha})`;
@@ -106,6 +108,12 @@ const TodoWidget = (rawProps: TodoWidgetProps, env?: WidgetEnv) => {
   const leftTasks = pendingTasks.slice(0, 3);
   const rightTasks = pendingTasks.slice(3, 6);
   const smallTasks = pendingTasks.slice(0, 3);
+  const largeTasks = pendingTasks.slice(0, 8);
+  const xlLeftTasks = pendingTasks.slice(0, 6);
+  const xlRightTasks = pendingTasks.slice(6, 12);
+
+  const rowHeight = isExtraLarge ? 36 : isLarge ? 34 : 30;
+  const rowFontSize = isExtraLarge || isLarge ? 14 : 13;
 
   const renderTaskPill = (task: TodoItem) => {
     const title = `${task.title ?? ''}`.trim() || 'Task';
@@ -131,18 +139,18 @@ const TodoWidget = (rawProps: TodoWidgetProps, env?: WidgetEnv) => {
           alignment="center"
           spacing={8}
           modifiers={[
-            padding({ horizontal: 9, vertical: 5 }),
+            padding({ horizontal: 10, vertical: 5 }),
             background(p.pill),
-            cornerRadius(8),
-            frame({ maxWidth: fill, height: 30, alignment: 'leading' }),
+            cornerRadius(9),
+            frame({ maxWidth: fill, height: rowHeight, alignment: 'leading' }),
           ]}
         >
-          <Text modifiers={[font({ size: 14, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
+          <Text modifiers={[font({ size: rowFontSize + 1, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
             ○
           </Text>
           <Text
             modifiers={[
-              font({ size: 13, weight: 'medium' }),
+              font({ size: rowFontSize, weight: 'medium' }),
               foregroundStyle(p.taskText),
               lineLimit(1),
               truncationMode('tail'),
@@ -161,32 +169,66 @@ const TodoWidget = (rawProps: TodoWidgetProps, env?: WidgetEnv) => {
   return (
     <VStack
       alignment="leading"
-      spacing={8}
+      spacing={isExtraLarge ? 12 : isLarge ? 10 : 8}
       modifiers={[
-        padding({ all: 12 }),
+        padding({ all: isExtraLarge ? 16 : isLarge ? 14 : 12 }),
         frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' }),
       ]}
     >
       {/* Fixed Top Header Band */}
       <HStack
         modifiers={[
-          padding({ horizontal: 8, vertical: 5 }),
+          padding({ horizontal: 10, vertical: isExtraLarge || isLarge ? 7 : 5 }),
           background(p.pill),
-          cornerRadius(8),
+          cornerRadius(9),
           frame({ maxWidth: fill }),
         ]}
       >
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.text), lineLimit(1)]}>
+        <Text modifiers={[font({ size: isExtraLarge || isLarge ? 14 : 12, weight: 'bold' }), foregroundStyle(p.text), lineLimit(1)]}>
           To-Do List
         </Text>
         <Spacer minLength={4} />
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
+        <Text modifiers={[font({ size: isExtraLarge || isLarge ? 14 : 12, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
           {`${pendingTasks.length}`}
         </Text>
       </HStack>
 
       {/* Tasks positioned directly below Header Bar */}
-      {isMedium ? (
+      {isExtraLarge ? (
+        pendingTasks.length === 0 ? (
+          <Text modifiers={[font({ size: 15 }), foregroundStyle(p.secondaryText), frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>No more tasks</Text>
+        ) : (
+          <HStack
+            alignment="top"
+            spacing={12}
+            modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}
+          >
+            <VStack
+              alignment="leading"
+              spacing={9}
+              modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}
+            >
+              {xlLeftTasks.map(renderTaskPill)}
+            </VStack>
+            <VStack
+              alignment="leading"
+              spacing={9}
+              modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}
+            >
+              {xlRightTasks.map(renderTaskPill)}
+            </VStack>
+          </HStack>
+        )
+      ) : isLarge ? (
+        <VStack
+          alignment="leading"
+          spacing={8}
+          modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}
+        >
+          {largeTasks.map(renderTaskPill)}
+          {largeTasks.length === 0 && <Text modifiers={[font({ size: 14 }), foregroundStyle(p.secondaryText), frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>No more tasks</Text>}
+        </VStack>
+      ) : isMedium ? (
         <HStack
           alignment="top"
           spacing={8}

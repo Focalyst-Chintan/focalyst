@@ -19,6 +19,7 @@ const VoiceNoteWidget = (rawProps: BaseWidgetThemeProps, env?: WidgetEnv) => {
   const props = rawProps ?? {};
   const preset = props.preset ?? 'emerald';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
+  const isMedium = env?.widgetFamily === 'systemMedium';
   const isAccented = env?.widgetRenderingMode === 'accented' || env?.widgetRenderingMode === 'vibrant';
   const WHITE = '255, 255, 255';
   const INK = '11, 11, 15';
@@ -37,6 +38,27 @@ const VoiceNoteWidget = (rawProps: BaseWidgetThemeProps, env?: WidgetEnv) => {
         ? `rgba(${isDark ? WHITE : INK}, ${isDark ? 0.1 : 0.06})`
         : `rgba(${WHITE}, 0.1)`;
   const red = '#EF4444';
+
+  if (isMedium) {
+    return (
+      <HStack
+        alignment="center"
+        spacing={14}
+        modifiers={[padding({ all: 16 }), frame({ maxWidth: 1000, maxHeight: 1000, alignment: 'leading' }), widgetURL('focalyst://voice-note?action=start')]}
+      >
+        <VStack modifiers={[frame({ width: 52, height: 52 }), strokeBorder({ content: red, shape: 'circle', style: { lineWidth: 3.5 } })]}>
+          <VStack modifiers={[frame({ width: 24, height: 24 }), background(red), cornerRadius(12)]}>
+            <Spacer />
+          </VStack>
+        </VStack>
+        <VStack alignment="leading" spacing={3}>
+          <Text modifiers={[font({ size: 18, weight: 'bold' }), foregroundStyle(textColor), lineLimit(1)]}>Quick Voice Note</Text>
+          <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle(textColor), lineLimit(1)]}>Tap to record</Text>
+        </VStack>
+        <Spacer />
+      </HStack>
+    );
+  }
 
   return (
     <VStack spacing={8} modifiers={[padding({ all: 12 }), widgetURL('focalyst://voice-note?action=start')]}>

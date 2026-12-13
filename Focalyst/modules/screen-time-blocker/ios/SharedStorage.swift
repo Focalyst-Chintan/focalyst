@@ -217,6 +217,7 @@ enum SharedStorage {
     get { read(Key.pendingUnlock) }
     set {
       if let newValue { write(newValue, Key.pendingUnlock) } else { defaults.removeObject(forKey: Key.pendingUnlock) }
+      defaults.synchronize()
     }
   }
 
@@ -231,7 +232,10 @@ enum SharedStorage {
 
   static var log: SessionBlockingLog {
     get { read(Key.log) ?? SessionBlockingLog() }
-    set { write(newValue, Key.log) }
+    set {
+      write(newValue, Key.log)
+      defaults.synchronize()
+    }
   }
 
   static func resetLog(sessionId: String?) {
@@ -248,18 +252,25 @@ enum SharedStorage {
     log = current
   }
 
-  /// Intended for the shield action extension when a user taps a blocked app.
+  /// Records a blocked-app attempt in the shared session log, with a short dedupe window
+  /// so ShieldConfiguration and ShieldAction don't double-count the same open.
   static func recordAttempt(appId: String?) {
     var current = log
     let now = nowMs()
-    current.attemptsCount += 1
-    if let appId {
-      current.attemptsByApp[appId, default: 0] += 1
+    let resolvedAppId = (appId?.isEmpty == false) ? appId! : "Blocked app"
+    let dedupeWindowMs: Double = 3_000
+    if let lastAttempt = current.events.last(where: { $0.type == "attempt" }),
+       now - lastAttempt.at < dedupeWindowMs,
+       (lastAttempt.appId == resolvedAppId || appId == nil) {
+      return
     }
+    current.attemptsCount += 1
+    current.attemptsByApp[resolvedAppId, default: 0] += 1
     let started = session.startedAt
     let minute = started > 0 ? Int((now - started) / 60_000) : nil
-    current.events.append(BlockingEvent(type: "attempt", appId: appId, at: now, minuteIntoBlock: minute))
+    current.events.append(BlockingEvent(type: "attempt", appId: resolvedAppId, at: now, minuteIntoBlock: minute))
     log = current
+    defaults.synchronize()
   }
 
   static func logDictionary() -> [String: Any] {
@@ -274,6 +285,18 @@ enum SharedStorage {
     var result = object
     // JSONEncoder omits nil optionals; JS expects an explicit null.
     if result["sessionId"] == nil { result["sessionId"] = NSNull() }
+    // Ensure schema parity with Android: expose appLabel alongside appId and epoch-ms timestamps.
+    if var events = result["events"] as? [[String: Any]] {
+      for i in events.indices {
+        if events[i]["appLabel"] == nil, let appId = events[i]["appId"] as? String {
+          events[i]["appLabel"] = appId
+        }
+        if let at = events[i]["at"] as? Double, at < 10_000_000_000 {
+          events[i]["at"] = at * 1000
+        }
+      }
+      result["events"] = events
+    }
     return result
   }
 

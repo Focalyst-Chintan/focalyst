@@ -16,7 +16,7 @@ struct CountdownWidget: Widget {
     }
     .configurationDisplayName("Day Countdown")
     .description("Count down days, hours, and minutes to your next milestone.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

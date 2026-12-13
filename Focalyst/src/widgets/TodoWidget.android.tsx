@@ -1,15 +1,5 @@
-import { Button, HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import {
-  background,
-  buttonStyle,
-  cornerRadius,
-  font,
-  foregroundStyle,
-  frame,
-  lineLimit,
-  padding,
-  truncationMode,
-} from '@expo/ui/swift-ui/modifiers';
+import { Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { TodoItem, TodoWidgetProps, WidgetEnv } from './types';
 
@@ -18,8 +8,8 @@ const TodoWidget = (props: TodoWidgetProps, env?: WidgetEnv) => {
   const scheme = env?.colorScheme ?? props.systemScheme ?? 'dark';
   const isDark = scheme === 'dark';
   const preset = props.preset ?? 'cobalt';
-  const isMedium = env?.widgetFamily === 'systemMedium';
-  const fill = 1000;
+
+  const cornerRadius = (r: number) => clip(Shapes.RoundedCorner(r));
 
   const getPalette = () => {
     if (preset === 'white' || (preset === 'monochrome' && !isDark)) {
@@ -42,120 +32,65 @@ const TodoWidget = (props: TodoWidgetProps, env?: WidgetEnv) => {
   const p = getPalette();
   const safeTasks = Array.isArray(props.tasks) ? props.tasks : [];
   const pendingTasks = safeTasks.filter((t) => !t.completed);
-  const leftTasks = pendingTasks.slice(0, 3);
-  const rightTasks = pendingTasks.slice(3, 6);
-  const smallTasks = pendingTasks.slice(0, 3);
-
-  const renderTaskPill = (task: TodoItem) => {
-    const title = `${task.title ?? ''}`.trim() || 'Task';
-    return (
-      <Button
-        key={task.id}
-        target={`todo-${task.id}`}
-        modifiers={[buttonStyle('plain')]}
-        onPress={() => {
-          const prevCompleted = Array.isArray(props.completedTaskIds) ? props.completedTaskIds : [];
-          return {
-            ...props,
-            lastCompletedTaskId: task.id,
-            completedTaskIds: [...prevCompleted, task.id],
-            tasks: safeTasks.map((t) =>
-              t.id === task.id ? { ...t, completed: true } : t
-            ),
-          };
-        }}
-      >
-        <HStack
-          alignment="center"
-          spacing={8}
-          modifiers={[
-            padding({ horizontal: 9, vertical: 5 }),
-            background(p.headerBand),
-            cornerRadius(8),
-            frame({ maxWidth: fill, minHeight: 30, maxHeight: fill, alignment: 'leading' }),
-          ]}
-        >
-          <Text modifiers={[font({ size: 14, weight: 'bold' }), foregroundStyle(p.badge)]}>
-            ○
-          </Text>
-          <Text
-            modifiers={[
-              font({ size: 13, weight: 'medium' }),
-              foregroundStyle(p.taskText),
-              lineLimit(1),
-              truncationMode('tail'),
-            ]}
-          >
-            {title}
-          </Text>
-          <Spacer minLength={0} />
-        </HStack>
-      </Button>
-    );
-  };
-
+  const tasksToDisplay = pendingTasks.slice(0, 3);
 
   return (
-    <VStack
-      alignment="leading"
-      spacing={8}
+    <Column
       modifiers={[
-        padding({ all: 12 }),
+        fillMaxSize(),
         background(p.bg),
-        frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' }),
+        cornerRadius(16),
+        padding(12, 12, 12, 12),
       ]}
     >
       {/* Header Bar */}
-      <HStack
+      <Row
         modifiers={[
-          padding({ horizontal: 8, vertical: 5 }),
+          fillMaxWidth(),
           background(p.headerBand),
           cornerRadius(8),
-          frame({ maxWidth: fill }),
+          padding(8, 5, 8, 5),
         ]}
       >
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.text), lineLimit(1)]}>
+        <Text color={p.text} style={{ fontSize: 12, fontWeight: 'bold' }}>
           To-Do List
         </Text>
-        <Spacer minLength={4} />
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.badge)]}>
+        <Spacer modifiers={[weight(1)]} />
+        <Text color={p.badge} style={{ fontSize: 12, fontWeight: 'bold' }}>
           {`${pendingTasks.length}`}
         </Text>
-      </HStack>
+      </Row>
 
-      {isMedium ? (
-        <HStack
-          alignment="top"
-          spacing={8}
-          modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
-        >
-          <VStack
-            alignment="leading"
-            spacing={8}
-            modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
-          >
-            {leftTasks.map(renderTaskPill)}
-          </VStack>
-          <VStack
-            alignment="leading"
-            spacing={8}
-            modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
-          >
-            {rightTasks.map(renderTaskPill)}
-          </VStack>
-        </HStack>
-      ) : (
-        <VStack
-          alignment="leading"
-          spacing={8}
-          modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
-        >
-          {smallTasks.map(renderTaskPill)}
-          {smallTasks.length === 0 && <Text modifiers={[font({ size: 12 }), foregroundStyle(p.muted), frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>No more tasks</Text>}
-          <Spacer minLength={0} />
-        </VStack>
-      )}
-    </VStack>
+      <Column modifiers={[fillMaxWidth(), padding(0, 4, 0, 0)]}>
+        {tasksToDisplay.length === 0 ? (
+          <Text color={p.muted} style={{ fontSize: 11, fontStyle: 'italic' }}>
+            No pending tasks
+          </Text>
+        ) : (
+          tasksToDisplay.map((task) => {
+            const title = `${task.title ?? ''}`.trim() || 'Task';
+            return (
+              <Row
+                key={task.id}
+                modifiers={[
+                  fillMaxWidth(),
+                  background(p.headerBand),
+                  cornerRadius(8),
+                  padding(8, 5, 8, 5),
+                ]}
+              >
+                <Text color={p.badge} style={{ fontSize: 13, fontWeight: 'bold' }}>
+                  ○{' '}
+                </Text>
+                <Text color={p.taskText} style={{ fontSize: 12, fontWeight: '500' }}>
+                  {title}
+                </Text>
+              </Row>
+            );
+          })
+        )}
+      </Column>
+    </Column>
   );
 };
 
@@ -164,5 +99,5 @@ export default safeCreateWidget<TodoWidgetProps>('TodoWidget', TodoWidget, {
   systemScheme: 'dark',
   title: 'To-Do List',
   tasks: [] as TodoItem[],
-  completedTaskIds: [] as string[],
+  completedTaskIds: [],
 });

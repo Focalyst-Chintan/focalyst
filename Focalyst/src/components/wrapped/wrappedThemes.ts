@@ -27,7 +27,7 @@ export interface WrappedPosterTheme {
   baseBg: string;
   washColors: [string, string, string];
   washLocations: [number, number, number];
-  blooms: [EllipseBloomSpec, EllipseBloomSpec, EllipseBloomSpec];
+  blooms: EllipseBloomSpec[];
   accentColor: string;
   hairlineColor: string;
 }
@@ -140,13 +140,6 @@ export const WRAPPED_POSTER_THEMES: Record<
         ry: '50%',
         stops: buildSevenStops('#FFAC38', '#D9531E', '#7C2D12', '#050302', 0.88),
       },
-      {
-        cx: '42%',
-        cy: '48%',
-        rx: '72%',
-        ry: '48%',
-        stops: buildSevenStops('#D9531E', '#7C2D12', '#050302', '#050302', 0.42),
-      },
     ],
     accentColor: '#FFAC38',
     hairlineColor: 'rgba(255, 172, 56, 0.18)',
@@ -172,13 +165,6 @@ export const WRAPPED_POSTER_THEMES: Record<
         ry: '52%',
         stops: buildSevenStops('#80ECBF', '#0D9488', '#064E3B', '#020605', 0.82),
       },
-      {
-        cx: '58%',
-        cy: '60%',
-        rx: '64%',
-        ry: '44%',
-        stops: buildSevenStops('#D6B75D', '#0D9488', '#020605', '#020605', 0.36),
-      },
     ],
     accentColor: '#80ECBF',
     hairlineColor: 'rgba(128, 236, 191, 0.18)',
@@ -203,13 +189,6 @@ export const WRAPPED_POSTER_THEMES: Record<
         rx: '64%',
         ry: '50%',
         stops: buildSevenStops('#FF48E2', '#9333EA', '#4C1D95', '#040208', 0.78),
-      },
-      {
-        cx: '54%',
-        cy: '42%',
-        rx: '70%',
-        ry: '46%',
-        stops: buildSevenStops('#BBDBFF', '#6D28D9', '#040208', '#040208', 0.36),
       },
     ],
     accentColor: '#BBDBFF',

@@ -26,6 +26,7 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
   const preset = props.preset ?? 'ember';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
   const isMedium = env?.widgetFamily === 'systemMedium';
+  const isLarge = env?.widgetFamily === 'systemLarge';
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, alpha: number) => `rgba(${rgb}, ${alpha})`;
@@ -80,6 +81,7 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
     : habitList.filter((h) => Boolean(h.completedToday)).length;
   const leftHabits = habitList.slice(0, 3);
   const rightHabits = habitList.slice(3, 6);
+  const largeHabits = habitList.slice(0, 8);
 
   const renderHabitRow = (h: HabitHeatmapItem) => {
     const isDone = isStaleDay ? false : Boolean(h.completedToday);
@@ -134,17 +136,17 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
         }}
       >
         <HStack
-          spacing={6}
+          spacing={isLarge ? 8 : 6}
           modifiers={[
-            padding({ horizontal: 8, vertical: 4.5 }),
+            padding({ horizontal: isLarge ? 12 : 8, vertical: isLarge ? 7 : 4.5 }),
             background(p.pill),
-            cornerRadius(7),
+            cornerRadius(isLarge ? 10 : 7),
             frame({ maxWidth: fill, alignment: 'leading' }),
           ]}
         >
           <Text
             modifiers={[
-              font({ size: 11, weight: 'bold' }),
+              font({ size: isLarge ? 14 : 11, weight: 'bold' }),
               foregroundStyle(isDone ? p.accent : p.secondaryText),
               ...accentable,
             ]}
@@ -153,7 +155,7 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
           </Text>
           <Text
             modifiers={[
-              font({ size: 11, weight: 'semibold' }),
+              font({ size: isLarge ? 14 : 11, weight: 'semibold' }),
               foregroundStyle(p.text),
               lineLimit(1),
               truncationMode('tail'),
@@ -164,7 +166,7 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
           <Spacer minLength={4} />
           <Text
             modifiers={[
-              font({ size: 10, weight: 'bold' }),
+              font({ size: isLarge ? 13 : 10, weight: 'bold' }),
               foregroundStyle(isDone ? p.accent : p.secondaryText),
               lineLimit(1),
               ...accentable,
@@ -180,33 +182,37 @@ const StreakWidget = (rawProps: StreakWidgetProps, env?: WidgetEnv) => {
   return (
     <VStack
       alignment="leading"
-      spacing={6}
+      spacing={isLarge ? 10 : 6}
       modifiers={[
-        padding({ all: 11 }),
+        padding({ all: isLarge ? 14 : 11 }),
         frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' }),
       ]}
     >
       {/* Top Header Band */}
       <HStack
         modifiers={[
-          padding({ horizontal: 8, vertical: 5 }),
+          padding({ horizontal: isLarge ? 10 : 8, vertical: isLarge ? 7 : 5 }),
           background(p.pill),
-          cornerRadius(8),
+          cornerRadius(isLarge ? 10 : 8),
           frame({ maxWidth: fill }),
         ]}
       >
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.text), lineLimit(1)]}>
+        <Text modifiers={[font({ size: isLarge ? 14 : 12, weight: 'bold' }), foregroundStyle(p.text), lineLimit(1)]}>
           Habits
         </Text>
         <Spacer minLength={4} />
-        <Text modifiers={[font({ size: 11, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
+        <Text modifiers={[font({ size: isLarge ? 13 : 11, weight: 'bold' }), foregroundStyle(p.accent), ...accentable]}>
           {`${completedCount}/${habitList.length}`}
         </Text>
       </HStack>
 
       {/* Multi-Habit Checklist */}
       {habitList.length === 0 ? (
-        <Text modifiers={[font({ size: 12 }), foregroundStyle(p.secondaryText), frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>No habits yet</Text>
+        <Text modifiers={[font({ size: isLarge ? 14 : 12 }), foregroundStyle(p.secondaryText), frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>No habits yet</Text>
+      ) : isLarge ? (
+        <VStack alignment="leading" spacing={8} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>
+          {largeHabits.map(renderHabitRow)}
+        </VStack>
       ) : isMedium ? (
         <HStack alignment="top" spacing={8} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>
           <VStack alignment="leading" spacing={5} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>

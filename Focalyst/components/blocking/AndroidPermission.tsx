@@ -296,13 +296,13 @@ export function AndroidPermission() {
   const recheck = useCallback(async () => {
     const next = await Blocker.getAndroidPermissionsStatus();
     setStatus((prev) =>
-      prev?.usageAccess === next.usageAccess && prev?.accessibilityEnabled === next.accessibilityEnabled ? prev : next
+      prev?.usageAccess === next.usageAccess &&
+      prev?.hasOverlayPermission === next.hasOverlayPermission &&
+      prev?.accessibilityEnabled === next.accessibilityEnabled &&
+      prev?.canBlockApps === next.canBlockApps
+        ? prev
+        : next
     );
-    // Show the dedicated Prominent Disclosure immediately when entering the permission flow if Accessibility is not yet enabled.
-    if (!next.accessibilityEnabled && !initialDisclosureShownRef.current) {
-      initialDisclosureShownRef.current = true;
-      setDisclosureVisible(true);
-    }
     refreshPermission();
   }, [refreshPermission]);
 
@@ -338,13 +338,13 @@ export function AndroidPermission() {
     setDisclosureVisible(true);
   }, []);
 
-  const ready = !!status?.usageAccess && !!status?.accessibilityEnabled;
+  const ready = !!status?.canBlockApps;
 
   const proceed = async () => {
     setBusy(true);
     try {
       const latest = await Blocker.getAndroidPermissionsStatus();
-      if (!latest.usageAccess || !latest.accessibilityEnabled) {
+      if (!latest.canBlockApps) {
         haptics.error();
         setStatus(latest);
         return;
@@ -392,48 +392,45 @@ export function AndroidPermission() {
         showsVerticalScrollIndicator={false}
       >
         <Text style={[type.setupTitle, { color: PALETTE.textPrimary, marginTop: 24 }]}>
-          Two permissions to make blocking work
+          Payment-Safe Mode setup
         </Text>
         <Text style={[type.body, { color: PALETTE.textSecondary, marginTop: 8 }]}>
-          Focalyst only uses these to detect and pause distracting apps you select during focus sessions.
+          Allow these two permissions so Focalyst can detect and pause distracting apps during focus sessions.
         </Text>
 
         <View style={styles.card}>
           <PermissionRow
             icon="stats-chart-outline"
-            title="Usage access"
-            subtitle="Lets Focalyst calculate app usage and identify your distracting apps"
+            title="Usage Access"
+            subtitle="Detects when a blocked app opens during a focus session"
             granted={status ? status.usageAccess : null}
             onAllow={() => Blocker.openUsageAccessSettings()}
           />
           <GroupDivider />
           <PermissionRow
-            icon="phone-portrait-outline"
-            title="Show the pause screen"
-            subtitle="Uses Accessibility Service to detect blocked apps and show the pause shield"
-            granted={status ? status.accessibilityEnabled : null}
-            onAllow={requestAccessibilityWithDisclosure}
+            icon="layers-outline"
+            title="Display Over Other Apps"
+            subtitle="Shows the focus shield reliably over blocked apps"
+            granted={status ? status.hasOverlayPermission : null}
+            onAllow={() => Blocker.openOverlaySettings()}
           />
         </View>
 
-        <Pressable
-          onPress={() => setDisclosureVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel="View Accessibility Service Disclosure"
-          style={({ pressed }) => [styles.reviewDisclosureButton, { opacity: pressed ? 0.75 : 1 }]}
-        >
-          <Ionicons name="document-text-outline" size={16} color={PALETTE.periwinkleLight} />
-          <Text style={styles.reviewDisclosureText}>Review Accessibility Service Disclosure</Text>
-        </Pressable>
+        <View style={styles.paymentSafeNote}>
+          <Ionicons name="shield-checkmark-outline" size={18} color={PALETTE.periwinkleLight} />
+          <Text style={styles.paymentSafeNoteText}>
+            Payment-Safe Mode does not require Android Accessibility permission, so Google Pay and UPI payments stay completely unaffected.
+          </Text>
+        </View>
 
         {status?.accessibilityEnabled ? (
           <View style={styles.revokeCard}>
             <View style={styles.revokeHeader}>
-              <Ionicons name="shield-checkmark-outline" size={18} color={PALETTE.success} />
+              <Ionicons name="information-circle-outline" size={18} color={PALETTE.periwinkleLight} />
               <Text style={styles.revokeTitle}>Accessibility Service is currently active</Text>
             </View>
             <Text style={styles.revokeBody}>
-              You are in full control. You can turn off or revoke Focalyst&apos;s Accessibility Service permission at any time in your device settings.
+              If you use Google Pay or UPI, you can enable Usage Access and Display Over Other Apps above, then safely turn off Focalyst&apos;s Accessibility toggle in Android Settings.
             </Text>
             <Pressable
               onPress={() => Blocker.openAccessibilitySettings()}
@@ -442,7 +439,7 @@ export function AndroidPermission() {
               style={({ pressed }) => [styles.revokeLinkButton, { opacity: pressed ? 0.75 : 1 }]}
             >
               <Ionicons name="settings-outline" size={16} color={PALETTE.periwinkleLight} />
-              <Text style={styles.revokeLinkText}>Manage or Disable in Android Settings</Text>
+              <Text style={styles.revokeLinkText}>Open Accessibility Settings</Text>
               <Ionicons name="open-outline" size={14} color={PALETTE.periwinkleLight} />
             </Pressable>
           </View>
@@ -606,6 +603,23 @@ const styles = StyleSheet.create({
     backgroundColor: PALETTE.surface,
     padding: 16,
     gap: 8,
+  },
+  paymentSafeNote: {
+    marginTop: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    backgroundColor: PALETTE.accentTint,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  paymentSafeNoteText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: PALETTE.textSecondary,
   },
   revokeHeader: {
     flexDirection: 'row',

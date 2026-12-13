@@ -16,7 +16,9 @@ import {
   Keyboard,
   Animated,
   Easing,
+  useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
@@ -43,7 +45,7 @@ const CARD_BG = '#f8fafc';
 const TEXT_PRIMARY = '#0f172a';
 const TEXT_SECONDARY = '#64748b';
 const MIN_INPUT_HEIGHT = 44;
-const MAX_INPUT_HEIGHT = 160;
+const DEFAULT_MAX_INPUT_HEIGHT = 220;
 
 interface AskFocalystModalProps {
   isVisible: boolean;
@@ -223,6 +225,69 @@ function ClaudeLiveStepView({
   );
 }
 
+// ─── Collapsible Long User Bubble ────────────────────────────────────────────
+function CollapsibleUserBubble({
+  content,
+  onLongPress,
+}: {
+  content: string;
+  onLongPress: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const heuristicLong = content.length > 260 || content.split('\n').length > 7;
+  const [measuredLong, setMeasuredLong] = useState(heuristicLong);
+  const isLong = measuredLong || heuristicLong;
+
+  useEffect(() => {
+    setMeasuredLong(content.length > 260 || content.split('\n').length > 7);
+    setExpanded(false);
+  }, [content]);
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.92}
+      onLongPress={onLongPress}
+      style={[styles.chatBubble, styles.userBubble]}
+    >
+      <View style={styles.userBubbleTextWrap}>
+        <Text
+          style={styles.userText}
+          numberOfLines={isLong && !expanded ? 7 : undefined}
+          onTextLayout={(e) => {
+            if (e.nativeEvent.lines.length > 7 && !measuredLong) {
+              setMeasuredLong(true);
+            }
+          }}
+        >
+          {content}
+        </Text>
+        {isLong && !expanded && (
+          <LinearGradient
+            colors={['rgba(25, 81, 252, 0)', 'rgba(25, 81, 252, 0.85)', '#1951fc']}
+            pointerEvents="none"
+            style={styles.userBubbleFade}
+          />
+        )}
+      </View>
+      {isLong && (
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => setExpanded((prev) => !prev)}
+          style={styles.showMoreBtn}
+        >
+          <Text style={styles.showMoreText}>{expanded ? 'Show less' : 'Show more'}</Text>
+          <Ionicons
+            name={expanded ? 'chevron-up' : 'chevron-down'}
+            size={14}
+            color="rgba(255, 255, 255, 0.9)"
+            style={{ marginLeft: 4 }}
+          />
+        </TouchableOpacity>
+      )}
+    </TouchableOpacity>
+  );
+}
+
 export default function AskFocalystModal({
   isVisible,
   onClose,
@@ -230,6 +295,7 @@ export default function AskFocalystModal({
 }: AskFocalystModalProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { user, profile, syncPlanFromRow } = useUser();
   const { scheduleHabitNotifications, scheduleTaskStartAndEndReminders } = useNotifications();
   const activeUserId = user?.id || '';
@@ -246,10 +312,18 @@ export default function AskFocalystModal({
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
   const [inputHeight, setInputHeight] = useState(MIN_INPUT_HEIGHT);
+  const [measuredContentHeight, setMeasuredContentHeight] = useState(MIN_INPUT_HEIGHT);
+  const [isComposerExpanded, setIsComposerExpanded] = useState(false);
+  const [isComposerFullScreen, setIsComposerFullScreen] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [messageCount, setMessageCount] = useState(0);
   const [plan, setPlan] = useState<'free' | 'pro'>('free');
   const [isDarkMode, setIsDarkMode] = useState(isDarkModeProp ?? true);
+
+  const effectiveDefaultMaxHeight = Math.min(DEFAULT_MAX_INPUT_HEIGHT, Math.round(windowHeight * 0.38));
+  const fullScreenMaxHeight = Math.min(Math.round(windowHeight * 0.44), 380);
+  const activeMaxInputHeight = isComposerFullScreen ? fullScreenMaxHeight : effectiveDefaultMaxHeight;
 
   // Reset messages and messageCount whenever active user changes or logs out
   const lastActiveUserRef = useRef<string>(activeUserId);
@@ -259,6 +333,9 @@ export default function AskFocalystModal({
       setMessages([]);
       setInputText('');
       setInputHeight(MIN_INPUT_HEIGHT);
+      setMeasuredContentHeight(MIN_INPUT_HEIGHT);
+      setIsComposerExpanded(false);
+      setIsComposerFullScreen(false);
       setMessageCount(0);
       setPlan('free');
       if (activeUserId) {
@@ -267,11 +344,26 @@ export default function AskFocalystModal({
     }
   }, [activeUserId]);
 
+  // Track keyboard visibility on iOS and Android
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
   // Abort ongoing stream when modal closes
   useEffect(() => {
-    if (!isVisible && abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+    if (!isVisible) {
+      setIsKeyboardVisible(false);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     }
   }, [isVisible]);
 
@@ -504,6 +596,9 @@ export default function AskFocalystModal({
     const userMsgText = textToSend.trim();
     setInputText('');
     setInputHeight(MIN_INPUT_HEIGHT);
+    setMeasuredContentHeight(MIN_INPUT_HEIGHT);
+    setIsComposerExpanded(false);
+    setIsComposerFullScreen(false);
 
     const priorHistory = messages
       .filter((m) => !m.isPaywall && m.content.trim().length > 0)
@@ -845,7 +940,7 @@ export default function AskFocalystModal({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <View style={[styles.contentContainer, { backgroundColor: theme.bg }]}>
-          <ChatBottomGlow isDark={isDarkMode} />
+          <ChatBottomGlow isDark={isDarkMode} dimmed={isKeyboardVisible || isComposerFullScreen} />
           {/* Header */}
           <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
             <View style={styles.headerTextRow}>
@@ -873,13 +968,29 @@ export default function AskFocalystModal({
           >
             {messages.length === 0 ? (
               // Empty State: Greeting + Suggestion Chips
-              <View style={styles.suggestionsContainer}>
-                <View style={styles.greetingContainer}>
-                  <Text style={[styles.greetingText, { color: isDarkMode ? '#FFFFFF' : '#0F172A' }]}>
+              <View
+                style={[
+                  styles.suggestionsContainer,
+                  isKeyboardVisible && styles.suggestionsContainerKeyboardOpen,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.greetingContainer,
+                    isKeyboardVisible && styles.greetingContainerCompact,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.greetingText,
+                      isKeyboardVisible && styles.greetingTextCompact,
+                      { color: isDarkMode ? '#FFFFFF' : '#0F172A' },
+                    ]}
+                  >
                     {`Hello ${firstName}\nHow can I help you today?`}
                   </Text>
                 </View>
-                <View style={styles.suggestionSpace} />
+                {!isKeyboardVisible && <View style={styles.suggestionSpace} />}
                 {suggestionChips.map((chip, index) => (
                   <TouchableOpacity
                     key={index}
@@ -953,7 +1064,7 @@ export default function AskFocalystModal({
                     <View
                       style={
                         isUser
-                          ? { maxWidth: '82%', alignItems: 'flex-end' }
+                          ? { maxWidth: '84%', alignItems: 'flex-end' }
                           : { width: '92%', alignSelf: 'flex-start', alignItems: 'flex-start' }
                       }
                     >
@@ -1020,13 +1131,10 @@ export default function AskFocalystModal({
                           />
                         </View>
                       ) : isUser ? (
-                        <TouchableOpacity
-                          activeOpacity={0.92}
+                        <CollapsibleUserBubble
+                          content={m.content}
                           onLongPress={() => m.content && handleCopyText(m.content)}
-                          style={[styles.chatBubble, styles.userBubble]}
-                        >
-                          <Text style={styles.userText}>{m.content}</Text>
-                        </TouchableOpacity>
+                        />
                       ) : (
                         <View
                           style={[
@@ -1071,7 +1179,10 @@ export default function AskFocalystModal({
           <View
             style={[
               styles.footer,
-              { backgroundColor: 'transparent', paddingBottom: Math.max(insets.bottom, 16) },
+              {
+                backgroundColor: 'transparent',
+                paddingBottom: isKeyboardVisible ? 8 : Math.max(insets.bottom, 16),
+              },
             ]}
           >
             {plan === 'free' && messageCount >= 5 && (
@@ -1086,10 +1197,36 @@ export default function AskFocalystModal({
             )}
             {(() => {
               const isMicBusy = micState.isRecording || micState.isTranscribing;
-              const isExpanded = !isMicBusy && inputHeight > MIN_INPUT_HEIGHT;
+              const isExpanded = !isMicBusy && (isComposerExpanded || isComposerFullScreen);
+              const showFullScreenToggle =
+                !isMicBusy &&
+                (measuredContentHeight >= 96 ||
+                  inputText.split('\n').length >= 4 ||
+                  isComposerFullScreen);
+              const displayedInputHeight = isComposerFullScreen
+                ? fullScreenMaxHeight
+                : Math.min(effectiveDefaultMaxHeight, Math.max(MIN_INPUT_HEIGHT, measuredContentHeight));
 
               const actionButtons = (
                 <View style={isExpanded ? styles.inputActionsExpanded : styles.inputActionsInline}>
+                  {showFullScreenToggle && (
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      accessibilityLabel={isComposerFullScreen ? 'Collapse composer' : 'Expand composer'}
+                      style={[
+                        styles.expandComposerBtn,
+                        { backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#f1f5f9' },
+                      ]}
+                      onPress={() => setIsComposerFullScreen((prev) => !prev)}
+                    >
+                      <Ionicons
+                        name={isComposerFullScreen ? 'contract-outline' : 'expand-outline'}
+                        size={17}
+                        color={theme.textSecondary}
+                      />
+                    </TouchableOpacity>
+                  )}
+
                   <ChatMicButton
                     onSpeechResult={handleVoiceInput}
                     onRecordingStateChange={setMicState}
@@ -1145,27 +1282,45 @@ export default function AskFocalystModal({
                     <TextInput
                       ref={inputRef}
                       multiline={true}
+                      submitBehavior="newline"
                       scrollEnabled={true}
-                      blurOnSubmit={false}
                       textAlignVertical="top"
                       style={[
                         styles.input,
                         isExpanded && styles.inputExpanded,
-                        { color: theme.textPrimary, height: inputHeight },
+                        { color: theme.textPrimary, height: displayedInputHeight },
                       ]}
                       placeholder="Ask anything..."
                       placeholderTextColor={theme.textSecondary}
                       value={inputText}
                       onChangeText={(text) => {
                         setInputText(text);
-                        if (!text) setInputHeight(MIN_INPUT_HEIGHT);
+                        if (!text || text.trim().length === 0) {
+                          setIsComposerExpanded(false);
+                          if (!text) {
+                            setInputHeight(MIN_INPUT_HEIGHT);
+                            setMeasuredContentHeight(MIN_INPUT_HEIGHT);
+                            setIsComposerFullScreen(false);
+                          }
+                        } else if (text.includes('\n')) {
+                          setIsComposerExpanded(true);
+                        }
                       }}
                       onContentSizeChange={(e) => {
                         const contentH = Math.ceil(e.nativeEvent.contentSize.height);
-                        const next = Math.min(MAX_INPUT_HEIGHT, Math.max(MIN_INPUT_HEIGHT, contentH));
+                        setMeasuredContentHeight(contentH);
+                        const next = Math.min(activeMaxInputHeight, Math.max(MIN_INPUT_HEIGHT, contentH));
                         if (next !== inputHeight) {
                           setInputHeight(next);
                           if (messages.length > 0) scrollToBottom();
+                        }
+                        if (inputText.includes('\n') || contentH > 54) {
+                          setIsComposerExpanded(true);
+                        } else if (
+                          inputText.trim().length === 0 ||
+                          (!inputText.includes('\n') && contentH <= 42)
+                        ) {
+                          setIsComposerExpanded(false);
                         }
                       }}
                     />
@@ -1227,11 +1382,19 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 16,
   },
+  greetingContainerCompact: {
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
   greetingText: {
     fontSize: 32,
     fontWeight: '700',
     lineHeight: 40,
     letterSpacing: -0.6,
+  },
+  greetingTextCompact: {
+    fontSize: 26,
+    lineHeight: 33,
   },
   headerTextRow: {
     flexDirection: 'row',
@@ -1261,6 +1424,12 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingBottom: 20,
     backgroundColor: 'transparent',
+  },
+  suggestionsContainerKeyboardOpen: {
+    flex: 0,
+    justifyContent: 'flex-start',
+    paddingTop: 12,
+    paddingBottom: 16,
   },
   suggestionSpace: {
     flex: 1,
@@ -1333,6 +1502,28 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     lineHeight: 20,
     fontWeight: '500',
+  },
+  userBubbleTextWrap: {
+    position: 'relative',
+  },
+  userBubbleFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 28,
+  },
+  showMoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    paddingVertical: 2,
+  },
+  showMoreText: {
+    color: 'rgba(255, 255, 255, 0.92)',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
 
   // Borderless Claude-style live step indicator & collapsible inline row
@@ -1447,6 +1638,13 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: 6,
     marginTop: 4,
+  },
+  expandComposerBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   inputStatusWrapper: {
     flex: 1,

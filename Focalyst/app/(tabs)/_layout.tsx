@@ -1,6 +1,7 @@
 import { Tabs, useRouter, usePathname } from 'expo-router';
-import { useWindowDimensions, View, Text, TouchableOpacity, DeviceEventEmitter } from 'react-native';
+import { AppState, StyleSheet, useWindowDimensions, View, Text, TouchableOpacity, DeviceEventEmitter } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useState, useEffect } from 'react';
 import AskFocalystModal from '../../components/AskFocalystModal';
 import FloatingGlassTabBar from '../../components/FloatingGlassTabBar';
@@ -11,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { AdaptiveFrame } from '../../src/layout/adaptive';
+import { AtmosphericGradientStops } from '../../constants/themeTokens';
 
 function ProfileButton({ isDarkMode }: { isDarkMode: boolean }) {
   const router = useRouter();
@@ -121,7 +123,19 @@ function TabLayoutContent() {
     };
   }, []);
 
+  const isOnFocusTab = pathname === '/focus' || pathname === '/(tabs)/focus';
+
+  useEffect(() => {
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !isOnFocusTab) {
+        setIsPomodoroActive(false);
+      }
+    });
+    return () => appStateSub.remove();
+  }, [isOnFocusTab]);
+
   const titleColor = '#FFFFFF';
+  const atmosphericGradient = isDarkMode ? AtmosphericGradientStops.dark : AtmosphericGradientStops.light;
 
   return (
     <>
@@ -130,8 +144,21 @@ function TabLayoutContent() {
         initialRouteName="plan"
         detachInactiveScreens={false}
         // Every tab: content clear of the left/right safe area (side status bar on iPhone Duo)
-        // and centred in a capped column on regular width. Header and tab bar handle their own insets.
-        screenLayout={({ children }) => <AdaptiveFrame>{children}</AdaptiveFrame>}
+        // and centred in a capped column on regular width. Full-bleed atmospheric gradient sits
+        // behind the column so iPad gutters seamlessly match the screen and transparent header.
+        screenLayout={({ children }) => (
+          <View style={{ flex: 1 }}>
+            <LinearGradient
+              colors={atmosphericGradient.colors as any}
+              locations={atmosphericGradient.locations as any}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <AdaptiveFrame>{children}</AdaptiveFrame>
+          </View>
+        )}
         screenOptions={{
           lazy: false,
           headerTransparent: true,
@@ -238,7 +265,7 @@ function TabLayoutContent() {
       <FloatingGlassTabBar
         activeRoute={pathname}
         isDarkMode={isDarkMode}
-        hidden={isPomodoroActive}
+        hidden={isPomodoroActive && isOnFocusTab}
         onNavigate={(route) => router.navigate(`/(tabs)/${route}` as any)}
         onAddTask={() => router.push({ pathname: '/(tabs)/plan', params: { action: 'addTask', t: Date.now() } } as any)}
         onStartSession={() => {

@@ -7,6 +7,7 @@ import type {
   AndroidPermissionsStatus,
   AppTokenLabelViewProps,
   AuthStatus,
+  NativeBlockingState,
   PendingUnlockRequest,
   PickerMode,
   PickerResult,
@@ -49,7 +50,9 @@ type NativeScreenTimeBlocker = {
   // Android only.
   getAndroidPermissionsStatus(): Promise<AndroidPermissionsStatus>;
   openUsageAccessSettings(): Promise<void>;
+  openOverlaySettings(): Promise<void>;
   openAccessibilitySettings(): Promise<void>;
+  getNativeBlockingState(): Promise<NativeBlockingState>;
   getInstalledAppsWithUsage(): Promise<AndroidInstalledApps>;
   setAndroidBlocklist(packageNames: string[]): Promise<PickerResult>;
   setAndroidAllowlist(packageNames: string[]): Promise<PickerResult>;
@@ -115,7 +118,7 @@ async function call<T>(
     const promise = fn(native);
     return timeoutMs > 0 ? await withTimeout(promise, timeoutMs, fallback, label) : await promise;
   } catch (err) {
-    if (__DEV__) console.warn(`[ScreenTimeBlocker:${label}]`, err);
+    console.error('[ScreenTimeBlocker]', label, err);
     return fallback;
   }
 }
@@ -200,7 +203,20 @@ export const cancelRecurringBlock = (id: string) =>
 
 // ─── Android only (safe no-ops elsewhere) ─────────────────────────────────────
 
-const NO_ANDROID_PERMISSIONS: AndroidPermissionsStatus = { usageAccess: false, accessibilityEnabled: false };
+const NO_ANDROID_PERMISSIONS: AndroidPermissionsStatus = {
+  usageAccess: false,
+  accessibilityEnabled: false,
+  hasOverlayPermission: false,
+  isPaymentSafeReady: false,
+  canBlockApps: false,
+};
+
+const INACTIVE_NATIVE_STATE: NativeBlockingState = {
+  active: false,
+  level: null,
+  endTimestamp: 0,
+  sessionId: null,
+};
 
 export const getAndroidPermissionsStatus = () =>
   call((m) => m.getAndroidPermissionsStatus(), NO_ANDROID_PERMISSIONS, AndroidNative, 'getAndroidPermissionsStatus');
@@ -208,8 +224,14 @@ export const getAndroidPermissionsStatus = () =>
 export const openUsageAccessSettings = () =>
   call((m) => m.openUsageAccessSettings(), undefined, AndroidNative, 'openUsageAccessSettings');
 
+export const openOverlaySettings = () =>
+  call((m) => m.openOverlaySettings(), undefined, AndroidNative, 'openOverlaySettings');
+
 export const openAccessibilitySettings = () =>
   call((m) => m.openAccessibilitySettings(), undefined, AndroidNative, 'openAccessibilitySettings');
+
+export const getNativeBlockingState = () =>
+  call((m) => m.getNativeBlockingState(), INACTIVE_NATIVE_STATE, AndroidNative, 'getNativeBlockingState');
 
 /** Launchable apps with real icons and 7-day average usage, for the in-app picker. */
 export const getInstalledAppsWithUsage = () =>

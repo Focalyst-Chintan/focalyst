@@ -2,7 +2,7 @@
   "expo": {
     "name": "Focalyst",
     "slug": "Focalyst",
-    "version": "1.1.6",
+    "version": "1.1.10",
     "orientation": "default",
     "icon": "./assets/images/app-icon.png",
     "scheme": "online.focalyst",
@@ -15,8 +15,9 @@
         ],
         "com.apple.developer.family-controls": true
       },
-      "supportsTablet": false,
-      "buildNumber": "62",
+      "supportsTablet": true,
+      "requireFullScreen": false,
+      "buildNumber": "66",
       "usesAppleSignIn": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Focalyst needs access to your microphone to record voice notes and dictate in AI chat.",
@@ -34,13 +35,19 @@
             ]
           }
         ],
-        "NSFamilyControlsUsageDescription": "Focalyst needs Screen Time access to lock distracting apps during your focus sessions."
+        "NSFamilyControlsUsageDescription": "Focalyst needs Screen Time access to lock distracting apps during your focus sessions.",
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
       }
     },
     "android": {
       "package": "online.focalyst",
-      "versionCode": 45,
-      "version": "1.1.6",
+      "versionCode": 50,
+      "version": "1.1.11",
       "intentFilters": [
         {
           "action": "VIEW",
@@ -92,8 +99,16 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -103,8 +118,17 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge",
+                  "systemExtraLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -114,8 +138,17 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge",
+                  "systemExtraLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -125,8 +158,16 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -135,8 +176,16 @@
               "description": "Start recording a voice note instantly.",
               "ios": {
                 "supportedFamilies": [
-                  "systemSmall"
+                  "systemSmall",
+                  "systemMedium"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -146,8 +195,16 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             },
             {
@@ -157,13 +214,24 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "systemLarge",
+                  "systemExtraLarge"
                 ]
+              },
+              "android": {
+                "minWidth": 180,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
               }
             }
           ]
         }
       ],
+      "./plugins/withFocalystAndroidWidgets",
+      "./plugins/withFocalystWidgetEntryView",
       "expo-router",
       [
         "expo-splash-screen",
@@ -205,7 +273,7 @@
           "android": {
             "enableProguardInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod\n-keepclassmembers class * {\n  @com.facebook.react.uimanager.annotations.ReactProp <methods>;\n  @com.facebook.react.uimanager.annotations.ReactPropGroup <methods>;\n}\n-keep class com.facebook.react.bridge.JavaScriptModule { *; }\n-keep class com.facebook.react.bridge.NativeModule { *; }\n-keep class com.facebook.hermes.unicode.** { *; }\n-keep class com.swmansion.reanimated.** { *; }\n-dontwarn com.facebook.react.**\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n# Distraction blocker: services, shield activity and receiver are reached by reflection and the manifest.\n-keep class expo.modules.screentimeblocker.** { *; }"
+            "extraProguardRules": "-keepattributes *Annotation*, RuntimeVisibleAnnotations, InnerClasses, Signature, EnclosingMethod\n-keep class kotlin.Metadata { *; }\n-keepclassmembers class * {\n  @com.facebook.react.uimanager.annotations.ReactProp <methods>;\n  @com.facebook.react.uimanager.annotations.ReactPropGroup <methods>;\n}\n-keep class com.facebook.react.bridge.JavaScriptModule { *; }\n-keep class com.facebook.react.bridge.NativeModule { *; }\n-keep class com.facebook.hermes.unicode.** { *; }\n-keep class com.swmansion.reanimated.** { *; }\n-dontwarn com.facebook.react.**\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n# Distraction blocker: services, shield activity and receiver are reached by reflection and the manifest.\n-keep class expo.modules.screentimeblocker.** { *; }\n-keepclassmembers class expo.modules.screentimeblocker.** { *; }\n-keep class online.focalyst.**WidgetProvider { *; }\n-keep class online.focalyst.BaseFocalystWidgetProvider { *; }\n-keep class online.focalyst.FocalystWidgetsModule { *; }\n-keep class online.focalyst.FocalystWidgetsPackage { *; }\n-keep class online.focalyst.WidgetSizeHelper { *; }"
           },
           "ios": {
             "deploymentTarget": "16.4",
@@ -215,7 +283,8 @@
       ],
       "expo-dev-client",
       "./plugins/withScreenTimeBlocker",
-      "./plugins/withOptionalWifiFeature"
+      "./plugins/withOptionalWifiFeature",
+      "./plugins/withAndroidR8Optimization"
     ],
     "experiments": {
       "typedRoutes": true

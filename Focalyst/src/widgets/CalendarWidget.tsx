@@ -25,6 +25,9 @@ const CalendarWidget = (rawProps: CalendarWidgetProps, env?: WidgetEnv) => {
   const preset = props.preset ?? 'cobalt';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
   const isMedium = env?.widgetFamily === 'systemMedium';
+  const isLarge = env?.widgetFamily === 'systemLarge';
+  const isExtraLarge = env?.widgetFamily === 'systemExtraLarge';
+  const fill = 1000;
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, a: number) => `rgba(${rgb}, ${a})`;
@@ -171,6 +174,143 @@ const CalendarWidget = (rawProps: CalendarWidgetProps, env?: WidgetEnv) => {
       </HStack>
     );
   };
+
+  // EXTRA LARGE (iPad 6x4): Native iPad Calendar-style 2-column layout with flexible columns
+  if (isExtraLarge) {
+    const leftEvents = safeEvents.slice(0, 7);
+    const rightEvents = rawUpcoming.slice(0, 7);
+
+    return (
+      <HStack
+        alignment="top"
+        spacing={18}
+        modifiers={[
+          padding({ all: 18 }),
+          frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' }),
+          containerBackground(isAccented ? rgba('255,255,255', 0.01) : 'transparent', 'widget'),
+        ]}
+      >
+        {/* LEFT COLUMN: Large Date + Today's Events */}
+        <VStack
+          alignment="leading"
+          spacing={10}
+          modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
+        >
+          <VStack alignment="leading" spacing={0} modifiers={[padding({ leading: 2 })]}>
+            <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.weekday), kerning(0.8), ...accentable]}>
+              {(props.weekdayLabel || 'SUNDAY').toUpperCase()}
+            </Text>
+            <Text modifiers={[font({ size: 56, weight: p.dayNumWeight }), foregroundStyle(p.dayNum)]}>
+              {props.dayNumber || '1'}
+            </Text>
+          </VStack>
+
+          {leftEvents.length === 0 ? (
+            <HStack modifiers={[padding({ leading: 2, top: 4 })]}>
+              <Text modifiers={[font({ size: 15, weight: 'regular' }), foregroundStyle(p.empty)]}>
+                No Events Today
+              </Text>
+              <Spacer />
+            </HStack>
+          ) : (
+            <VStack alignment="leading" spacing={6} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>
+              {leftEvents.map((ev, idx) => renderEventPill(ev, idx, 26, true))}
+            </VStack>
+          )}
+          <Spacer minLength={0} />
+        </VStack>
+
+        {/* RIGHT COLUMN: Upcoming Events grouped by date */}
+        <VStack
+          alignment="leading"
+          spacing={8}
+          modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' })]}
+        >
+          <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.dateHeader), kerning(0.6)]}>
+            UPCOMING
+          </Text>
+          {rightEvents.length === 0 ? (
+            <VStack modifiers={[frame({ maxWidth: fill, maxHeight: fill, alignment: 'center' })]}>
+              <Text modifiers={[font({ size: 15, weight: 'regular' }), foregroundStyle(p.empty)]}>
+                No Upcoming Events
+              </Text>
+            </VStack>
+          ) : (
+            <VStack alignment="leading" spacing={6} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>
+              {rightEvents.map((ev, idx) => {
+                const prevHeader = idx > 0 ? rightEvents[idx - 1]?.dateHeader : null;
+                const currentHeader = (ev.dateHeader || 'UPCOMING').toUpperCase();
+                const showHeader = currentHeader !== prevHeader;
+                return (
+                  <VStack key={ev.id || `xl-right-ev-${idx}`} alignment="leading" spacing={3}>
+                    {showHeader ? (
+                      <Text modifiers={[font({ size: 11, weight: 'semibold' }), foregroundStyle(p.dateHeader), padding({ top: idx === 0 ? 0 : 4 })]}>
+                        {currentHeader}
+                      </Text>
+                    ) : null}
+                    {renderEventPill(ev, idx, 26, true)}
+                  </VStack>
+                );
+              })}
+            </VStack>
+          )}
+          <Spacer minLength={0} />
+        </VStack>
+      </HStack>
+    );
+  }
+
+  // LARGE: Spacious top date header + Today's events + Upcoming section below
+  if (isLarge) {
+    const todayEvents = safeEvents.slice(0, 6);
+    const upcoming = rawUpcoming.slice(0, 4);
+
+    return (
+      <VStack
+        alignment="leading"
+        spacing={10}
+        modifiers={[
+          padding({ all: 16 }),
+          frame({ maxWidth: fill, maxHeight: fill, alignment: 'topLeading' }),
+          containerBackground(isAccented ? rgba('255,255,255', 0.01) : 'transparent', 'widget'),
+        ]}
+      >
+        <VStack alignment="leading" spacing={0} modifiers={[padding({ leading: 2 })]}>
+          <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.weekday), kerning(0.8), ...accentable]}>
+            {(props.weekdayLabel || 'SUNDAY').toUpperCase()}
+          </Text>
+          <Text modifiers={[font({ size: 50, weight: p.dayNumWeight }), foregroundStyle(p.dayNum)]}>
+            {props.dayNumber || '1'}
+          </Text>
+        </VStack>
+
+        {todayEvents.length === 0 ? (
+          <Text modifiers={[font({ size: 15, weight: 'regular' }), foregroundStyle(p.empty), padding({ leading: 2 })]}>
+            No Events Today
+          </Text>
+        ) : (
+          <VStack alignment="leading" spacing={5} modifiers={[frame({ maxWidth: fill, alignment: 'topLeading' })]}>
+            {todayEvents.map((ev, idx) => renderEventPill(ev, idx, 28, true))}
+          </VStack>
+        )}
+
+        <VStack alignment="leading" spacing={5} modifiers={[padding({ top: 4 }), frame({ maxWidth: fill, alignment: 'topLeading' })]}>
+          <Text modifiers={[font({ size: 11, weight: 'bold' }), foregroundStyle(p.dateHeader), kerning(0.6)]}>
+            UPCOMING
+          </Text>
+          {upcoming.length === 0 ? (
+            <Text modifiers={[font({ size: 14, weight: 'regular' }), foregroundStyle(p.empty)]}>
+              No Upcoming Events
+            </Text>
+          ) : (
+            upcoming.map((ev, idx) => renderEventPill(ev, idx, 28, true))
+          )}
+        </VStack>
+
+        <Spacer minLength={0} />
+      </VStack>
+    );
+  }
 
   // MEDIUM: Apple's 2-column layout
   if (isMedium) {

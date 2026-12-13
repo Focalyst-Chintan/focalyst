@@ -60,6 +60,16 @@ export type AndroidInstalledApps = {
 export type AndroidPermissionsStatus = {
   usageAccess: boolean;
   accessibilityEnabled: boolean;
+  hasOverlayPermission: boolean;
+  isPaymentSafeReady: boolean;
+  canBlockApps: boolean;
+};
+
+export type NativeBlockingState = {
+  active: boolean;
+  level: StrictnessLevel | null;
+  endTimestamp: number;
+  sessionId: string | null;
 };
 
 export type BlockingEvent = {

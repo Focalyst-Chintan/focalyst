@@ -1,6 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
-import { Appearance, AppState, DeviceEventEmitter } from 'react-native';
+import { Appearance, AppState, DeviceEventEmitter, NativeModules, Platform } from 'react-native';
+
+const updateAndroidWidgetSnapshot = (widgetName: string, payload: Record<string, any>) => {
+  try {
+    NativeModules.FocalystWidgets?.updateSnapshot(widgetName, JSON.stringify(payload));
+  } catch {}
+};
 import { calculateHabitStreak } from '../utils/streak';
 import { HABIT_GROUP_UPDATED_EVENT } from './habitGroupService';
 
@@ -38,6 +44,7 @@ export const POMODORO_SESSION_STORAGE_KEY = '@focalyst_pomodoro_session_v1';
 const COMPLETED_FROM_WIDGET_KEY = '@focalyst_widget_completed_task_ids';
 export const HABIT_TOGGLES_FROM_WIDGET_KEY = '@focalyst_widget_toggled_habits_v1';
 export const CALENDAR_EVENTS_STORAGE_KEY = '@focalyst_calendar_events_widget_v1';
+export const TODO_TASKS_STORAGE_KEY = '@focalyst_todo_tasks_widget_v1';
 export const SELECTED_WIDGET_HABIT_KEY = '@focalyst/selected_widget_habit_id';
 export const SELECTED_WIDGET_COUNTDOWN_KEY = '@focalyst/selected_widget_countdown_id';
 
@@ -164,10 +171,11 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
 
   hydrationPromise = (async () => {
     try {
-      const [savedPreset, savedPomo, savedCalendar] = await Promise.all([
+      const [savedPreset, savedPomo, savedCalendar, savedTasks] = await Promise.all([
         AsyncStorage.getItem(WIDGET_PRESET_STORAGE_KEY),
         AsyncStorage.getItem(POMODORO_SESSION_STORAGE_KEY),
         AsyncStorage.getItem(CALENDAR_EVENTS_STORAGE_KEY),
+        AsyncStorage.getItem(TODO_TASKS_STORAGE_KEY),
       ]);
       if (savedPreset) {
         currentPayload.preset = savedPreset as WidgetColorPreset;
@@ -178,8 +186,22 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
           if (Array.isArray(parsedCal)) {
             currentPayload.calendarEvents = parsedCal;
           } else if (parsedCal && typeof parsedCal === 'object') {
-            if (Array.isArray(parsedCal.today)) currentPayload.calendarEvents = parsedCal.today;
-            if (Array.isArray(parsedCal.upcoming)) currentPayload.upcomingCalendarEvents = parsedCal.upcoming;
+            if (Array.isArray(parsedCal.events)) {
+              currentPayload.calendarEvents = parsedCal.events;
+            } else if (Array.isArray(parsedCal.today)) {
+              currentPayload.calendarEvents = parsedCal.today;
+            }
+            if (Array.isArray(parsedCal.upcoming)) {
+              currentPayload.upcomingCalendarEvents = parsedCal.upcoming;
+            }
+          }
+        } catch {}
+      }
+      if (savedTasks) {
+        try {
+          const parsedTasks = JSON.parse(savedTasks);
+          if (Array.isArray(parsedTasks)) {
+            currentPayload.tasks = parsedTasks;
           }
         } catch {}
       }
@@ -491,34 +513,41 @@ export const reconcileWidgetsToApp = async (knownUserId?: string) => {
           POMODORO_SESSION_STORAGE_KEY,
           JSON.stringify(currentPayload.pomodoro)
         );
-        // Overwrite the widget timeline with a single idle snapshot so all future entries are cleared
-        PomodoroWidget.updateTimeline([
-          {
-            date: new Date(),
-            props: {
-              preset: currentPayload.preset,
-              systemScheme: getSystemScheme(),
-              taskLabel: 'Focus',
-              durationSeconds: 1500,
-              isRunning: false,
-              endTimeMs: 0,
-              lastAction: 'none',
-              source: 'app',
-              updatedAtMs: Date.now(),
+        // Overwrite the widget timeline on iOS with a single idle snapshot so all future entries are cleared
+        if (Platform.OS === 'ios' && typeof PomodoroWidget.updateTimeline === 'function') {
+          PomodoroWidget.updateTimeline([
+            {
+              date: new Date(),
+              props: {
+                preset: currentPayload.preset,
+                systemScheme: getSystemScheme(),
+                taskLabel: 'Focus',
+                durationSeconds: 1500,
+                isRunning: false,
+                endTimeMs: 0,
+                lastAction: 'none',
+                source: 'app',
+                updatedAtMs: Date.now(),
+              },
             },
-          },
-        ]);
-        PomodoroWidget.updateSnapshot({
+          ]);
+        }
+        const resetPomodoroProps = {
           preset: currentPayload.preset,
           systemScheme: getSystemScheme(),
           taskLabel: 'Focus',
           durationSeconds: 1500,
           isRunning: false,
           endTimeMs: 0,
-          lastAction: 'none',
-          source: 'app',
+          lastAction: 'none' as const,
+          source: 'app' as const,
           updatedAtMs: Date.now(),
-        });
+        };
+        if (Platform.OS === 'android') {
+          updateAndroidWidgetSnapshot('PomodoroWidget', resetPomodoroProps);
+        } else {
+          PomodoroWidget.updateSnapshot(resetPomodoroProps);
+        }
         pomodoroSyncHandlers.forEach((h) => h(currentPayload.pomodoro));
         payloadListeners.forEach((cb) => cb());
       } else if (
@@ -770,7 +799,9 @@ export const toggleHabitFromWidgetPreview = async (habitId: string, knownUserId?
 };
 
 const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) => {
-  if (!getExpoWidgetsModule()) return;
+  if (Platform.OS === 'ios' && !getExpoWidgetsModule()) return;
+  if (Platform.OS === 'android' && !NativeModules.FocalystWidgets) return;
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return;
   await ensureWidgetStateHydrated();
   const systemScheme = overrideScheme ?? getSystemScheme();
   const preset = currentPayload.preset;
@@ -820,7 +851,7 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
     updatedAtMs: nowMs,
   };
 
-  if (typeof StreakWidget.updateTimeline === 'function') {
+  if (Platform.OS === 'ios' && typeof StreakWidget.updateTimeline === 'function') {
     StreakWidget.updateTimeline([
       {
         date: nowDate,
@@ -847,6 +878,12 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
         },
       },
     ]);
+  } else if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('StreakWidget', {
+      ...baseStreakProps,
+      snapshotDate: todayStr,
+      habits: currentPayload.habits,
+    });
   } else {
     StreakWidget.updateSnapshot({
       ...baseStreakProps,
@@ -877,7 +914,7 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
     updatedAtMs: nowMs,
   };
 
-  if (typeof HeatmapWidget.updateTimeline === 'function') {
+  if (Platform.OS === 'ios' && typeof HeatmapWidget.updateTimeline === 'function') {
     HeatmapWidget.updateTimeline([
       {
         date: nowDate,
@@ -900,6 +937,14 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
         },
       },
     ]);
+  } else if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('HeatmapWidget', {
+      ...baseHeatmapProps,
+      snapshotDate: todayStr,
+      completedToday: Boolean(activeHeatmapHabit?.completedToday),
+      todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
+      habits: currentPayload.habits,
+    });
   } else {
     HeatmapWidget.updateSnapshot({
       ...baseHeatmapProps,
@@ -910,24 +955,51 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
     });
   }
 
-  // Strict "Due Today Only" + uncompleted filter before updating TodoWidget
-  const todayYYYYMMDD = getTodayYYYYMMDD();
-  const completedFromWidget = new Set(await consumeWidgetCompletedTaskIds());
-  const cleanTasks = currentPayload.tasks.filter(
-    (t) =>
-      !t.completed &&
-      !completedFromWidget.has(t.id) &&
-      (!t.dueDate || t.dueDate <= todayYYYYMMDD)
-  );
+  // 8-entry midnight timeline dates: [nowDate, today+1 @ 00:00:01, ..., today+7 @ 00:00:01] (local time)
+  const timelineDates: Date[] = [
+    nowDate,
+    ...Array.from({ length: 7 }, (_, i) =>
+      new Date(
+        nowDate.getFullYear(),
+        nowDate.getMonth(),
+        nowDate.getDate() + i + 1,
+        0,
+        0,
+        1,
+        0
+      )
+    ),
+  ];
 
-  TodoWidget.updateSnapshot({
+  // TodoWidget: 8-entry timeline (tasks due on or before each entry date D + undated tasks)
+  const completedFromWidget = new Set(await consumeWidgetCompletedTaskIds());
+  const buildTodoPropsForDate = (entryYmd: string) => ({
     preset,
     systemScheme,
     title: 'To-Do List',
-    tasks: cleanTasks,
+    tasks: currentPayload.tasks.filter(
+      (t) =>
+        !t.completed &&
+        !completedFromWidget.has(t.id) &&
+        (!t.dueDate || t.dueDate <= entryYmd)
+    ),
     completedTaskIds: [],
     lastCompletedTaskId: undefined,
   });
+
+  const todayTodoProps = buildTodoPropsForDate(todayStr);
+  if (Platform.OS === 'ios' && typeof TodoWidget.updateTimeline === 'function') {
+    TodoWidget.updateTimeline(
+      timelineDates.map((d) => ({
+        date: d,
+        props: buildTodoPropsForDate(formatLocalYYYYMMDD(d)),
+      }))
+    );
+  } else if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('TodoWidget', todayTodoProps);
+  } else {
+    TodoWidget.updateSnapshot(todayTodoProps);
+  }
 
   const diffMs = Math.max(
     0,
@@ -937,7 +1009,7 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
   const hoursLeft = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
   const minutesLeft = Math.floor((diffMs / (1000 * 60)) % 60);
 
-  CountdownWidget.updateSnapshot({
+  const countdownProps = {
     preset,
     systemScheme,
     eventTitle: currentPayload.countdown.title,
@@ -945,28 +1017,99 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
     daysLeft,
     hoursLeft,
     minutesLeft,
-  });
+  };
+  if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('CountdownWidget', countdownProps);
+  } else {
+    CountdownWidget.updateSnapshot(countdownProps);
+  }
 
-  VoiceNoteWidget.updateSnapshot({ preset, systemScheme });
+  const voiceNoteProps = { preset, systemScheme };
+  if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('VoiceNoteWidget', voiceNoteProps);
+  } else {
+    VoiceNoteWidget.updateSnapshot(voiceNoteProps);
+  }
 
-  // CalendarWidget snapshot update
-  const nowCalendar = new Date();
-  const weekdayLabel = nowCalendar
-    .toLocaleDateString('en-US', { weekday: 'long' })
-    .toUpperCase();
-  const dayNumber = String(nowCalendar.getDate());
+  // CalendarWidget: 8-entry midnight timeline (advances weekday, dayNumber, events, and upcomingEvents at 00:00:01 local time)
+  const compareCalendarEvents = (a: CalendarEventItem, b: CalendarEventItem) => {
+    const dateCmp = (a.dateIso || '').localeCompare(b.dateIso || '');
+    if (dateCmp !== 0) return dateCmp;
+    const timeA = a.sortTime || (a.timeLabel === 'All-day' ? '00:00' : a.timeLabel || '23:59');
+    const timeB = b.sortTime || (b.timeLabel === 'All-day' ? '00:00' : b.timeLabel || '23:59');
+    return timeA.localeCompare(timeB);
+  };
 
-  CalendarWidget.updateSnapshot({
-    preset,
-    systemScheme,
-    weekdayLabel,
-    dayNumber,
-    events: (currentPayload.calendarEvents ?? []).filter((event: any) => event.dateIso === getTodayYYYYMMDD()),
-    upcomingEvents: currentPayload.upcomingCalendarEvents ?? [],
-  });
+  const allCalendarPool: CalendarEventItem[] = [
+    ...(currentPayload.calendarEvents ?? []),
+    ...(currentPayload.upcomingCalendarEvents ?? []).filter(
+      (u) => !(currentPayload.calendarEvents ?? []).some((e) => e.id === u.id && e.dateIso === u.dateIso)
+    ),
+  ];
 
-  // Schedule live timeline entries for PomodoroWidget so it counts down even when app is closed!
-  if (currentPayload.pomodoro.isRunning && currentPayload.pomodoro.endTimeMs) {
+  const buildCalendarPropsForDate = (entryDate: Date) => {
+    const entryYmd = formatLocalYYYYMMDD(entryDate);
+    const tomorrowDate = new Date(
+      entryDate.getFullYear(),
+      entryDate.getMonth(),
+      entryDate.getDate() + 1
+    );
+    const tomorrowYmd = formatLocalYYYYMMDD(tomorrowDate);
+    const weekdayLabel = entryDate
+      .toLocaleDateString('en-US', { weekday: 'long' })
+      .toUpperCase();
+    const dayNumber = String(entryDate.getDate());
+
+    const events = allCalendarPool
+      .filter((event) => !event.completed && event.dateIso === entryYmd)
+      .sort(compareCalendarEvents)
+      .map((event) => ({ ...event, isToday: true }));
+
+    const upcomingEvents = allCalendarPool
+      .filter((event) => !event.completed && Boolean(event.dateIso) && (event.dateIso as string) > entryYmd)
+      .sort(compareCalendarEvents)
+      .slice(0, 8)
+      .map((event) => {
+        const dateObj = new Date(`${event.dateIso}T00:00:00`);
+        const dateHeader =
+          event.dateIso === tomorrowYmd
+            ? 'TOMORROW'
+            : `${dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()}, ${dateObj.getDate()} ${dateObj
+                .toLocaleDateString('en-US', { month: 'short' })
+                .toUpperCase()}`;
+        return {
+          ...event,
+          dateHeader,
+          isToday: false,
+        };
+      });
+
+    return {
+      preset,
+      systemScheme,
+      weekdayLabel,
+      dayNumber,
+      events,
+      upcomingEvents,
+    };
+  };
+
+  const todayCalendarProps = buildCalendarPropsForDate(nowDate);
+  if (Platform.OS === 'ios' && typeof CalendarWidget.updateTimeline === 'function') {
+    CalendarWidget.updateTimeline(
+      timelineDates.map((d) => ({
+        date: d,
+        props: buildCalendarPropsForDate(d),
+      }))
+    );
+  } else if (Platform.OS === 'android') {
+    updateAndroidWidgetSnapshot('CalendarWidget', todayCalendarProps);
+  } else {
+    CalendarWidget.updateSnapshot(todayCalendarProps);
+  }
+
+  // Schedule live timeline entries for PomodoroWidget so it counts down on iOS even when app is closed!
+  if (Platform.OS === 'ios' && currentPayload.pomodoro.isRunning && currentPayload.pomodoro.endTimeMs) {
     const now = Date.now();
     const endMs = currentPayload.pomodoro.endTimeMs;
     const totalRemainingSecs = Math.max(0, Math.ceil((endMs - now) / 1000));
@@ -999,17 +1142,22 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
 
     PomodoroWidget.updateTimeline(entries);
   } else {
-    PomodoroWidget.updateSnapshot({
+    const pomodoroProps = {
       preset,
       systemScheme,
       taskLabel: currentPayload.pomodoro.taskLabel || 'Focus',
       durationSeconds: currentPayload.pomodoro.durationSeconds || 1500,
-      isRunning: false,
-      endTimeMs: 0,
-      lastAction: 'none',
-      source: 'app',
+      isRunning: currentPayload.pomodoro.isRunning,
+      endTimeMs: currentPayload.pomodoro.endTimeMs || 0,
+      lastAction: 'none' as const,
+      source: 'app' as const,
       updatedAtMs: currentPayload.pomodoro.updatedAtMs ?? Date.now(),
-    });
+    };
+    if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('PomodoroWidget', pomodoroProps);
+    } else {
+      PomodoroWidget.updateSnapshot(pomodoroProps);
+    }
   }
 };
 
@@ -1023,16 +1171,13 @@ export const syncAllWidgetsFromApp = async (
   if (partialData) {
     // Never allow a caller that didn't explicitly set preset to overwrite currentPayload.preset
     const nextPreset = partialData.preset ?? currentPayload.preset;
-    const todayYYYYMMDD = getTodayYYYYMMDD();
     const filteredTasks = partialData.tasks
-      ? partialData.tasks.filter(
-          (t) => !t.completed && (!t.dueDate || t.dueDate <= todayYYYYMMDD)
-        )
+      ? partialData.tasks.filter((t) => !t.completed)
       : currentPayload.tasks;
     currentPayload = {
       ...currentPayload,
       ...partialData,
-      calendarEvents: partialData.calendarEvents?.filter((event: any) => event.dateIso === todayYYYYMMDD) ?? currentPayload.calendarEvents,
+      calendarEvents: partialData.calendarEvents ?? currentPayload.calendarEvents,
       tasks: filteredTasks,
       preset: nextPreset,
     };
@@ -1042,11 +1187,17 @@ export const syncAllWidgetsFromApp = async (
         JSON.stringify(currentPayload.pomodoro)
       );
     }
+    if (partialData.tasks) {
+      await AsyncStorage.setItem(
+        TODO_TASKS_STORAGE_KEY,
+        JSON.stringify(currentPayload.tasks)
+      );
+    }
     if (partialData.calendarEvents || partialData.upcomingCalendarEvents) {
       await AsyncStorage.setItem(
         CALENDAR_EVENTS_STORAGE_KEY,
         JSON.stringify({
-          today: currentPayload.calendarEvents,
+          events: currentPayload.calendarEvents,
           upcoming: currentPayload.upcomingCalendarEvents,
         })
       );

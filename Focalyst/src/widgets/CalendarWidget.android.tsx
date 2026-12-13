@@ -1,5 +1,5 @@
-import { Column, Row, Text } from '@expo/ui/jetpack-compose';
-import { background, clip, fillMaxSize, fillMaxWidth, paddingAll, Shapes } from '@expo/ui/jetpack-compose/modifiers';
+import { Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { CalendarEventItem, CalendarWidgetProps, WidgetEnv } from './types';
 
@@ -45,11 +45,11 @@ const CalendarWidget = (props: CalendarWidgetProps, env?: WidgetEnv) => {
   const visibleEvents = safeEvents.slice(0, 2);
 
   return (
-    <Column modifiers={[fillMaxSize(), background(p.bg), cornerRadius(18), paddingAll(12)]}>
+    <Column modifiers={[fillMaxSize(), background(p.bg), cornerRadius(18), padding(12, 12, 12, 12)]}>
       <Text color={p.weekdayColor} style={{ fontSize: 10, fontWeight: 'bold' }}>
         {(props.weekdayLabel || 'WEDNESDAY').toUpperCase()}
       </Text>
-      <Text color={p.dayNumberColor} style={{ fontSize: 28, fontWeight: 'bold' }}>
+      <Text color={p.dayNumberColor} style={{ fontSize: 26, fontWeight: 'bold' }}>
         {props.dayNumber || '28'}
       </Text>
 
@@ -73,7 +73,7 @@ const CalendarWidget = (props: CalendarWidgetProps, env?: WidgetEnv) => {
                 fillMaxWidth(),
                 background(isFirst ? p.primaryCardBg : p.secondaryCardBg),
                 cornerRadius(8),
-                paddingAll(6),
+                padding(8, 6, 8, 6),
               ]}
             >
               <Column>

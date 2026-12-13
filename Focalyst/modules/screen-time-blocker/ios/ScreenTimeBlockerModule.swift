@@ -101,7 +101,10 @@ public class ScreenTimeBlockerModule: Module {
       state.startedAt = SharedStorage.nowMs()
       state.phases = (config.phases ?? []).map { PhasePlan(type: $0.type, startAt: $0.startAt, endAt: $0.endAt) }
       SharedStorage.session = state
-      SharedStorage.resetLog(sessionId: config.sessionId)
+      // Only reset telemetry when starting a genuinely new session so shield re-applies never wipe prior counts.
+      if SharedStorage.log.sessionId != config.sessionId {
+        SharedStorage.resetLog(sessionId: config.sessionId)
+      }
 
       ShieldEngine.apply(level: config.level)
       self.scheduleActivity(self.sessionActivity, until: endDate)
@@ -210,6 +213,15 @@ public class ScreenTimeBlockerModule: Module {
     }
 
     AsyncFunction("clearPendingUnlockRequest") {
+      // Preserve the requested app token on the active session (matching Android's clearPendingUnlock)
+      // so grantTemporaryUnlock can still open the specific app after the unlock screen launches.
+      if let tokenData = SharedStorage.pendingUnlockRequest?.applicationTokenData {
+        var state = SharedStorage.session
+        if state.isActive {
+          state.pendingUnlockAppTokenData = tokenData
+          SharedStorage.session = state
+        }
+      }
       SharedStorage.pendingUnlockRequest = nil
     }
 

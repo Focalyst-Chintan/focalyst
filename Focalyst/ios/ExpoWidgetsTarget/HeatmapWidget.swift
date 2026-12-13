@@ -15,7 +15,7 @@ struct HeatmapWidget: Widget {
     }
     .configurationDisplayName("Monthly Consistency")
     .description("Visualize your monthly habit heatmap squares.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

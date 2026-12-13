@@ -1,5 +1,5 @@
-import { HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { background, cornerRadius, font, foregroundStyle, frame, padding } from '@expo/ui/swift-ui/modifiers';
+import { Box, Column, Row, Text, Spacer } from '@expo/ui/jetpack-compose';
+import { background, clip, fillMaxSize, fillMaxWidth, padding, Shapes, size, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { safeCreateWidget } from './safeCreateWidget';
 import type { CountdownWidgetProps, WidgetEnv } from './types';
 
@@ -8,6 +8,8 @@ const CountdownWidget = (props: CountdownWidgetProps, env?: WidgetEnv) => {
   const scheme = env?.colorScheme ?? props.systemScheme ?? 'dark';
   const isDark = scheme === 'dark';
   const preset = props.preset ?? 'emerald';
+
+  const cornerRadius = (r: number) => clip(Shapes.RoundedCorner(r));
 
   const getPalette = () => {
     if (preset === 'white' || (preset === 'monochrome' && !isDark)) {
@@ -42,59 +44,56 @@ const CountdownWidget = (props: CountdownWidgetProps, env?: WidgetEnv) => {
   ];
 
   return (
-    <VStack modifiers={[padding({ all: 10 }), background(p.bg)]}>
-      <VStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(p.glowBand), cornerRadius(8)]}>
-        <HStack>
-          <Text modifiers={[font({ size: 10, weight: 'bold' }), foregroundStyle(p.muted)]}>
-            {titleText}
-          </Text>
-          <Spacer />
-        </HStack>
-        <HStack>
-          <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.text)]}>
-            {`${props.daysLeft ?? 0} days left`}
-          </Text>
-          <Spacer />
-        </HStack>
-      </VStack>
+    <Column modifiers={[fillMaxSize(), background(p.bg), cornerRadius(16), padding(11, 11, 11, 11)]}>
+      <Column modifiers={[fillMaxWidth(), background(p.glowBand), cornerRadius(8), padding(8, 5, 8, 5)]}>
+        <Text color={p.muted} style={{ fontSize: 9, fontWeight: 'bold' }}>
+          {titleText}
+        </Text>
+        <Text color={p.text} style={{ fontSize: 13, fontWeight: 'bold' }}>
+          {`${props.daysLeft ?? 0} days left`}
+        </Text>
+      </Column>
 
-      <Spacer />
+      <Spacer modifiers={[weight(1)]} />
 
-      <HStack>
+      <Row modifiers={[fillMaxWidth()]}>
+        <Spacer modifiers={[weight(1)]} />
         {units.map((u) => (
-          <VStack
+          <Column
             key={u.label}
             modifiers={[
-              frame({ width: 38, height: 34 }),
+              size(44, 36),
               background(p.card),
               cornerRadius(7),
+              padding(2, 2, 2, 2),
             ]}
           >
-            <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(p.text)]}>
+            <Text color={p.text} style={{ fontSize: 13, fontWeight: 'bold', textAlign: 'center' }}>
               {u.value}
             </Text>
-            <Text modifiers={[font({ size: 7, weight: 'bold' }), foregroundStyle(p.muted)]}>
+            <Text color={p.muted} style={{ fontSize: 7, fontWeight: 'bold', textAlign: 'center' }}>
               {u.label}
             </Text>
-          </VStack>
+          </Column>
         ))}
-      </HStack>
+        <Spacer modifiers={[weight(1)]} />
+      </Row>
 
-      <Spacer />
+      <Spacer modifiers={[weight(1)]} />
 
-      <HStack>
-        <Spacer />
-        <HStack modifiers={[padding({ horizontal: 7, vertical: 2.5 }), background(p.card), cornerRadius(6)]}>
-          <Text modifiers={[font({ size: 9, weight: 'bold' }), foregroundStyle(p.accent)]}>
+      <Row modifiers={[fillMaxWidth()]}>
+        <Spacer modifiers={[weight(1)]} />
+        <Box modifiers={[background(p.card), cornerRadius(6), padding(7, 3, 7, 3)]}>
+          <Text color={p.accent} style={{ fontSize: 9, fontWeight: 'bold' }}>
             {props.targetDateLabel}
           </Text>
-        </HStack>
-      </HStack>
-    </VStack>
+        </Box>
+      </Row>
+    </Column>
   );
 };
 
-export default safeCreateWidget('CountdownWidget', CountdownWidget, {
+export default safeCreateWidget<CountdownWidgetProps>('CountdownWidget', CountdownWidget, {
   preset: 'emerald',
   systemScheme: 'dark',
   eventTitle: 'Audit',

@@ -9,6 +9,7 @@ const PomodoroWidget = (rawProps: PomodoroWidgetProps, env?: WidgetEnv) => {
   const props = { taskLabel: 'Focus', durationSeconds: 1500, isRunning: false, ...(rawProps as Partial<PomodoroWidgetProps>) };
   const preset = props.preset ?? 'cobalt';
   const isDark = (env?.colorScheme ?? props.systemScheme ?? 'dark') === 'dark';
+  const isLarge = env?.widgetFamily === 'systemLarge';
   const mode = env?.widgetRenderingMode;
   const isAccented = mode === 'accented' || mode === 'vibrant';
   const rgba = (rgb: string, alpha: number) => `rgba(${rgb}, ${alpha})`;
@@ -67,37 +68,44 @@ const PomodoroWidget = (rawProps: PomodoroWidgetProps, env?: WidgetEnv) => {
   const formattedTime = `${mins < 10 ? `0${mins}` : mins}:${secs < 10 ? `0${secs}` : secs}`;
 
   return (
-    <VStack modifiers={[padding({ all: 12 })]}>
-      <HStack modifiers={[padding({ horizontal: 8, vertical: 5 }), background(p.pill), cornerRadius(8)]}>
-        <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(p.text)]}>
+    <VStack modifiers={[padding({ all: isLarge ? 18 : 12 })]}>
+      <HStack modifiers={[padding({ horizontal: isLarge ? 12 : 8, vertical: isLarge ? 8 : 5 }), background(p.pill), cornerRadius(isLarge ? 12 : 8)]}>
+        <Text modifiers={[font({ size: isLarge ? 15 : 12, weight: 'bold' }), foregroundStyle(p.text)]}>
           {props.taskLabel || 'Focus'}
         </Text>
         <Spacer />
-        <Text modifiers={[font({ size: 9, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
+        <Text modifiers={[font({ size: isLarge ? 11 : 9, weight: 'bold' }), foregroundStyle(p.secondaryText)]}>
           {props.isRunning ? 'ACTIVE' : 'READY'}
         </Text>
       </HStack>
 
       <Spacer />
 
-      <Text modifiers={[font({ size: 30, weight: 'bold' }), foregroundStyle(p.text), ...accentable]}>
-        {formattedTime}
-      </Text>
+      <VStack alignment="center" spacing={isLarge ? 6 : 2}>
+        <Text modifiers={[font({ size: isLarge ? 58 : 30, weight: 'bold' }), foregroundStyle(p.text), ...accentable]}>
+          {formattedTime}
+        </Text>
+        {isLarge ? (
+          <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle(p.secondaryText)]}>
+            {props.isRunning ? `Focusing on ${props.taskLabel || 'Focus'}` : 'Tap Start to begin focus session'}
+          </Text>
+        ) : null}
+      </VStack>
 
       <Spacer />
 
       <HStack
         modifiers={[
-          frame({ width: 112, height: 30 }),
+          frame({ width: isLarge ? 180 : 112, height: isLarge ? 46 : 30 }),
           background(props.isRunning ? p.stop : p.button),
-          cornerRadius(15),
+          cornerRadius(isLarge ? 23 : 15),
           ...accentable,
         ]}
       >
         <Button
           label={props.isRunning ? 'End' : 'Start'}
           modifiers={[
-            font({ size: 13, weight: 'bold' }),
+            font({ size: isLarge ? 16 : 13, weight: 'bold' }),
             foregroundStyle(props.isRunning ? p.stopText : p.buttonText),
           ]}
           onPress={() => {

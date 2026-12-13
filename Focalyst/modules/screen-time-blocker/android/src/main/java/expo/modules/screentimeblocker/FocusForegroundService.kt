@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -32,16 +34,24 @@ class FocusForegroundService : Service() {
     private const val ONGOING_NOTIFICATION_ID = 4101
     private const val PERMISSION_ALERT_ID = 4102
     private const val UNLOCK_ALERT_BASE_ID = 4200
-    private const val TICK_MS = 1000L
-    private const val PERMISSION_CHECK_EVERY_TICKS = 5
+    private const val TICK_MS = 500L
+    private const val NOTIFICATION_EVERY_TICKS = 2
+    private const val PERMISSION_CHECK_EVERY_TICKS = 10
     private const val UNLOCK_WARNING_MS = 30_000L
+    private const val ATTEMPT_DEBOUNCE_MS = 1500L
+    private const val LAUNCH_DEBOUNCE_MS = 800L
+    private const val CACHE_REFRESH_MS = 30_000L
+    private const val INITIAL_USAGE_LOOKBACK_MS = 60_000L
+    private const val BOUNDARY_OVERLAP_MS = 1_000L
 
-    fun start(context: Context) {
-      try {
+    fun start(context: Context): Boolean {
+      return try {
         ContextCompat.startForegroundService(context, Intent(context, FocusForegroundService::class.java))
+        true
       } catch (e: Exception) {
         // Android 12+ refuses background starts; the next foreground call to the module retries.
-        Log.w(TAG, "Could not start FocusForegroundService: ${e.message}")
+        Log.e(TAG, "Could not start FocusForegroundService: ${e.message}", e)
+        false
       }
     }
 
@@ -77,8 +87,19 @@ class FocusForegroundService : Service() {
 
   private val handler = Handler(Looper.getMainLooper())
   private var ticks = 0
-  private var accessibilityWasEnabled = false
   private var running = false
+
+  private var lastQueryTimeMs = 0L
+  private var trackedForegroundPkg: String? = null
+  private var lastAttemptPackage: String? = null
+  private var lastAttemptAt = 0L
+  private var lastLaunchPackage: String? = null
+  private var lastLaunchAt = 0L
+
+  private var cachedKeyboards: Set<String> = emptySet()
+  private var cachedLauncher: String? = null
+  private var cachedDialer: String? = null
+  private var cacheRefreshedAt = 0L
 
   private val ticker = object : Runnable {
     override fun run() {
@@ -92,17 +113,19 @@ class FocusForegroundService : Service() {
   override fun onCreate() {
     super.onCreate()
     ensureChannels(this)
-    accessibilityWasEnabled = AppUsageHelper.isAccessibilityServiceEnabled(this)
+    refreshSystemCaches()
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // startForeground must run on every start, even one we immediately stop.
     startInForeground(buildOngoingNotification(System.currentTimeMillis()))
     BlockerSharedPrefs.advanceIfNeeded(this)
+    Log.i(TAG, "FocusForegroundService started; active=${BlockerSharedPrefs.hasAnyBlock(this)} blockedCount=${BlockerSharedPrefs.blockedPackages(this).size}")
     if (!BlockerSharedPrefs.hasAnyBlock(this)) {
       shutdown()
       return START_NOT_STICKY
     }
+    seedForegroundPackage()
     running = true
     handler.removeCallbacks(ticker)
     handler.post(ticker)
@@ -140,9 +163,74 @@ class FocusForegroundService : Service() {
       shutdown()
       return
     }
+    pollForegroundApp(now)
     checkTemporaryUnlocks(now)
-    if (++ticks % PERMISSION_CHECK_EVERY_TICKS == 0) checkAccessibility()
-    notifySafely(ONGOING_NOTIFICATION_ID, buildOngoingNotification(now))
+    ticks++
+    if (ticks % PERMISSION_CHECK_EVERY_TICKS == 0) checkBlockingPermissions()
+    if (ticks % NOTIFICATION_EVERY_TICKS == 0) {
+      notifySafely(ONGOING_NOTIFICATION_ID, buildOngoingNotification(now))
+    }
+  }
+
+  private fun refreshSystemCaches() {
+    val elapsed = SystemClock.elapsedRealtime()
+    if (elapsed - cacheRefreshedAt > CACHE_REFRESH_MS || cacheRefreshedAt == 0L) {
+      cachedKeyboards = AppUsageHelper.enabledKeyboardPackages(this)
+      cachedLauncher = AppUsageHelper.defaultLauncherPackage(this)
+      cachedDialer = AppUsageHelper.defaultDialerPackage(this)
+      cacheRefreshedAt = elapsed
+    }
+  }
+
+  private fun seedForegroundPackage() {
+    val now = System.currentTimeMillis()
+    if (AppUsageHelper.hasUsageAccess(this)) {
+      refreshSystemCaches()
+      trackedForegroundPkg = AppUsageHelper.getLatestForegroundPackage(
+        this,
+        now - INITIAL_USAGE_LOOKBACK_MS,
+        now,
+        cachedKeyboards,
+        fallbackToUsageStats = true
+      )
+    }
+    lastQueryTimeMs = now
+  }
+
+  private fun pollForegroundApp(now: Long) {
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (pm != null && !pm.isInteractive) return
+    if (!AppUsageHelper.hasUsageAccess(this)) return
+
+    refreshSystemCaches()
+    val startMs = if (lastQueryTimeMs > 0L) {
+      (lastQueryTimeMs - BOUNDARY_OVERLAP_MS).coerceAtLeast(0L)
+    } else {
+      now - INITIAL_USAGE_LOOKBACK_MS
+    }
+    val latest = AppUsageHelper.getLatestForegroundPackage(this, startMs, now, cachedKeyboards)
+    if (latest != null) {
+      trackedForegroundPkg = latest
+    }
+    lastQueryTimeMs = now
+
+    val pkg = trackedForegroundPkg ?: return
+    if (pkg == packageName || pkg == "com.android.settings" || pkg == cachedLauncher || pkg == cachedDialer) {
+      return
+    }
+    if (!BlockerSharedPrefs.shouldBlock(this, pkg, now)) return
+
+    val elapsed = SystemClock.elapsedRealtime()
+    if (pkg != lastAttemptPackage || elapsed - lastAttemptAt > ATTEMPT_DEBOUNCE_MS) {
+      BlockerSharedPrefs.recordAttempt(this, pkg, AppUsageHelper.appLabel(this, pkg))
+      lastAttemptPackage = pkg
+      lastAttemptAt = elapsed
+    }
+    if (pkg != lastLaunchPackage || elapsed - lastLaunchAt > LAUNCH_DEBOUNCE_MS) {
+      lastLaunchPackage = pkg
+      lastLaunchAt = elapsed
+      ShieldActivity.launch(this, pkg)
+    }
   }
 
   private fun checkTemporaryUnlocks(now: Long) {
@@ -152,7 +240,8 @@ class FocusForegroundService : Service() {
       if (left <= 0L) {
         BlockerSharedPrefs.removeTempUnlock(this, pkg)
         NotificationManagerCompat.from(this).cancel(unlockAlertId(pkg))
-        if (AppBlockerAccessibilityService.lastForegroundPackage == pkg && BlockerSharedPrefs.shouldBlock(this, pkg, now)) {
+        val activePkg = trackedForegroundPkg ?: AppBlockerAccessibilityService.lastForegroundPackage
+        if (activePkg == pkg && BlockerSharedPrefs.shouldBlock(this, pkg, now)) {
           ShieldActivity.launch(this, pkg)
         }
       } else if (left <= UNLOCK_WARNING_MS && pkg !in warned) {
@@ -163,21 +252,26 @@ class FocusForegroundService : Service() {
     }
   }
 
-  private fun checkAccessibility() {
-    val enabled = AppUsageHelper.isAccessibilityServiceEnabled(this)
+  private fun checkBlockingPermissions() {
+    val canBlock = AppUsageHelper.canBlockApps(this)
     val session = BlockerSharedPrefs.session(this)
-    if (accessibilityWasEnabled && !enabled && session.isSessionActive && !session.permissionLost) {
+    if (!canBlock && session.isSessionActive && !session.permissionLost) {
       BlockerSharedPrefs.setPermissionLost(this, true)
       BlockerSharedPrefs.updateLog(this) { it.put("interrupted", true) }
+      val settingsIntent = when {
+        !AppUsageHelper.hasUsageAccess(this) -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !AppUsageHelper.hasOverlayPermission(this) ->
+          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+        else -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+      }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       val fix = PendingIntent.getActivity(
         this,
         PERMISSION_ALERT_ID,
-        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        settingsIntent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
       )
-      notifySafely(PERMISSION_ALERT_ID, buildAlert("Blocking is off", "Accessibility access was turned off. Tap to fix.", fix))
+      notifySafely(PERMISSION_ALERT_ID, buildAlert("Blocking is off", "Blocking permissions were turned off. Tap to fix.", fix))
     }
-    accessibilityWasEnabled = enabled
   }
 
   // MARK: Notifications

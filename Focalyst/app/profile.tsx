@@ -33,6 +33,7 @@ import { useRouter } from 'expo-router';
 import { supabase, getCoalescedSession } from '../src/utils/supabase';
 import { clearWidgetsOnSignOut } from '../src/services/widgetSync';
 import { isProPlan } from '../src/utils/plan';
+import { useUser } from '../src/utils/UserContext';
 import { getDisplayName } from '../src/utils/displayName';
 import { formatMcpApps, useMcpSummary } from '../src/hooks/useMcpStatus';
 import { openMcpConnections as openMcpConnectionsPage } from '../src/utils/openMcpConnections';
@@ -91,9 +92,55 @@ export default function ProfileScreen() {
   const [languageModalVisible, setLanguageModalVisible] = useState(false);
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
   const [planCardSize, setPlanCardSize] = useState({ width: 350, height: 170 });
+  const { profile: ctxProfile, syncPlanFromRow } = useUser();
 
   // Same check as everywhere else (src/utils/plan.ts): lifetime always, other paid plans until they expire.
   const isPro = isProPlan(user?.plan, user?.plan_expires_at);
+  const planDisplay = (() => {
+    if (!isPro) {
+      return {
+        title: t('settings.free').toUpperCase(),
+        subtitle: t('settings.basicAccess'),
+      };
+    }
+
+    const normalizedPlan = (user?.plan ?? '').trim().toLowerCase();
+    const expiryDate = user?.plan_expires_at ? new Date(user.plan_expires_at) : null;
+    const formattedExpiry =
+      expiryDate && !Number.isNaN(expiryDate.getTime())
+        ? expiryDate.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })
+        : null;
+
+    if (normalizedPlan === 'lifetime') {
+      return {
+        title: t('settings.lifetime').toUpperCase(),
+        subtitle: t('settings.focusForever'),
+      };
+    }
+
+    if (normalizedPlan === 'pro_yearly' || normalizedPlan === 'yearly' || normalizedPlan === 'annual') {
+      return {
+        title: 'YEARLY PRO',
+        subtitle: formattedExpiry ? `Active until ${formattedExpiry}` : 'Annual membership',
+      };
+    }
+
+    if (normalizedPlan === 'pro_monthly' || normalizedPlan === 'monthly') {
+      return {
+        title: 'MONTHLY PRO',
+        subtitle: formattedExpiry ? `Active until ${formattedExpiry}` : 'Monthly membership',
+      };
+    }
+
+    return {
+      title: 'PRO',
+      subtitle: formattedExpiry ? `Active until ${formattedExpiry}` : 'Pro membership',
+    };
+  })();
   const mcp = useMcpSummary(isPro);
   const refreshMcp = mcp.refresh;
 
@@ -185,6 +232,10 @@ export default function ProfileScreen() {
             habit_reminders_enabled: profile.habit_reminders_enabled,
             pomodoro_alerts_enabled: profile.pomodoro_alerts_enabled,
           });
+          const fetchedIsPro = isProPlan(profile.plan, profile.plan_expires_at ?? null);
+          if (!ctxProfile || ctxProfile.isPro !== fetchedIsPro) {
+            syncPlanFromRow(profile.plan, profile.plan_expires_at ?? null);
+          }
           // Initialize toggle states from DB if the columns exist
           if (typeof profile.task_reminders_enabled === 'boolean') setTaskReminders(profile.task_reminders_enabled);
           if (typeof profile.habit_reminders_enabled === 'boolean') setHabitReminders(profile.habit_reminders_enabled);
@@ -245,7 +296,7 @@ export default function ProfileScreen() {
 
   // ── Logout ──
   const handleLogout = useCallback(async () => {
-    queryCache.clearAll();
+    await queryCache.clearAll();
     await clearWidgetsOnSignOut();
     await supabase.auth.signOut();
     router.replace('/auth' as any);
@@ -403,10 +454,10 @@ export default function ProfileScreen() {
           <View style={styles.subscriptionContent}>
             <Text style={styles.subscriptionLabel}>{t('settings.plan')}</Text>
             <Text style={styles.planName}>
-              {isPro ? t('settings.lifetime').toUpperCase() : t('settings.free').toUpperCase()}
+              {planDisplay.title}
             </Text>
             <Text style={styles.renewalText}>
-              {isPro ? t('settings.focusForever') : t('settings.basicAccess')}
+              {planDisplay.subtitle}
             </Text>
             <TouchableOpacity
               style={styles.managePlanButton}

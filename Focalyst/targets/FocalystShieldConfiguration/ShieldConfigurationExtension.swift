@@ -10,7 +10,8 @@ import UIKit
 class ShieldConfigurationExtension: ShieldConfigurationDataSource {
   private static let darkBg = UIColor(red: 15 / 255, green: 18 / 255, blue: 32 / 255, alpha: 1)
   private static let subtitleColor = UIColor(red: 154 / 255, green: 160 / 255, blue: 180 / 255, alpha: 1)
-  private static let accentOrange = UIColor(red: 238 / 255, green: 119 / 255, blue: 66 / 255, alpha: 1)
+  private static let primaryCobalt = UIColor(red: 25 / 255, green: 81 / 255, blue: 252 / 255, alpha: 1)
+  private static let accentPeriwinkle = UIColor(red: 147 / 255, green: 180 / 255, blue: 255 / 255, alpha: 1)
 
   private static let shieldSymbol: UIImage? = {
     let config = UIImage.SymbolConfiguration(pointSize: 44, weight: .bold)
@@ -57,16 +58,16 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
     switch level {
     case "gentle":
       subtitle = "To unblock, tap below or open Focalyst.\nOpens automatically at \(until)."
-      secondary = ShieldConfiguration.Label(text: "Open anyway", color: Self.accentOrange)
+      secondary = ShieldConfiguration.Label(text: "Open anyway", color: Self.accentPeriwinkle)
     case "firm" where unlocksLeft > 0:
       subtitle = "To unblock, open Focalyst or tap below.\nOpens automatically at \(until)."
-      secondary = ShieldConfiguration.Label(text: "I need it (\(unlocksLeft) left)", color: Self.accentOrange)
+      secondary = ShieldConfiguration.Label(text: "I need it (\(unlocksLeft) left)", color: Self.accentPeriwinkle)
     case "firm":
       subtitle = "You've used both unlocks for this session.\nOpens automatically at \(until)."
       secondary = nil
     default:
       subtitle = "You're in Locked Mode until \(until).\nTo use emergency unblock, open Focalyst."
-      secondary = ShieldConfiguration.Label(text: "Emergency options", color: Self.accentOrange)
+      secondary = ShieldConfiguration.Label(text: "Emergency options", color: Self.accentPeriwinkle)
     }
 
     return ShieldConfiguration(
@@ -75,8 +76,8 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
       icon: Self.shieldSymbol,
       title: ShieldConfiguration.Label(text: "\(targetName) is blocked by Focalyst", color: .white),
       subtitle: ShieldConfiguration.Label(text: subtitle, color: Self.subtitleColor),
-      primaryButtonLabel: ShieldConfiguration.Label(text: "Close", color: Self.darkBg),
-      primaryButtonBackgroundColor: .white,
+      primaryButtonLabel: ShieldConfiguration.Label(text: "Close", color: .white),
+      primaryButtonBackgroundColor: Self.primaryCobalt,
       secondaryButtonLabel: secondary
     )
   }

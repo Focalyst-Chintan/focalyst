@@ -15,7 +15,7 @@ struct TodoWidget: Widget {
     }
     .configurationDisplayName("To-Do List")
     .description("Interactive task list you can tick off from your home screen.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

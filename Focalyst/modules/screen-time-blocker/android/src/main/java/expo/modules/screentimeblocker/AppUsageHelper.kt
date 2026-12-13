@@ -1,6 +1,7 @@
 package expo.modules.screentimeblocker
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
@@ -14,6 +15,7 @@ import android.os.Process
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.text.TextUtils
+import android.view.inputmethod.InputMethodManager
 import java.io.File
 import java.io.FileOutputStream
 
@@ -69,6 +71,74 @@ object AppUsageHelper {
     val splitter = TextUtils.SimpleStringSplitter(':')
     splitter.setString(enabled)
     return splitter.any { ComponentName.unflattenFromString(it) == expected }
+  }
+
+  fun hasOverlayPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+
+  fun isPaymentSafeReady(context: Context): Boolean =
+    hasUsageAccess(context) && hasOverlayPermission(context)
+
+  fun canBlockApps(context: Context): Boolean =
+    isPaymentSafeReady(context) || isAccessibilityServiceEnabled(context)
+
+  fun enabledKeyboardPackages(context: Context): Set<String> {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    return imm?.enabledInputMethodList?.map { it.packageName }?.toSet() ?: emptySet()
+  }
+
+  /**
+   * Scans UsageEvents between [startTimeMs] and [endTimeMs] for the most recent foreground
+   * activity resume event, ignoring System UI and enabled IME keyboards.
+   */
+  fun getLatestForegroundPackage(
+    context: Context,
+    startTimeMs: Long,
+    endTimeMs: Long,
+    keyboards: Set<String> = enabledKeyboardPackages(context),
+    fallbackToUsageStats: Boolean = false,
+  ): String? {
+    if (!hasUsageAccess(context) || endTimeMs <= startTimeMs) return null
+    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+    return try {
+      val events = usm.queryEvents(startTimeMs, endTimeMs)
+      var latestPkg: String? = null
+      var latestTime = Long.MIN_VALUE
+      if (events != null) {
+        val event = UsageEvents.Event()
+        val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          UsageEvents.Event.ACTIVITY_RESUMED
+        } else {
+          @Suppress("DEPRECATION")
+          UsageEvents.Event.MOVE_TO_FOREGROUND
+        }
+        while (events.hasNextEvent()) {
+          events.getNextEvent(event)
+          val isResume = event.eventType == resumedType ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+              @Suppress("DEPRECATION")
+              event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
+          if (!isResume) continue
+          val pkg = event.packageName ?: continue
+          if (pkg == "com.android.systemui" || pkg in keyboards) continue
+          if (event.timeStamp >= latestTime) {
+            latestTime = event.timeStamp
+            latestPkg = pkg
+          }
+        }
+      }
+      if (latestPkg != null || !fallbackToUsageStats) return latestPkg
+      usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, startTimeMs, endTimeMs)
+        ?.asSequence()
+        ?.filter { stats ->
+          val pkg = stats.packageName
+          stats.lastTimeUsed > 0L && pkg != null && pkg != "com.android.systemui" && pkg !in keyboards
+        }
+        ?.maxByOrNull { it.lastTimeUsed }
+        ?.packageName
+    } catch (_: Exception) {
+      null
+    }
   }
 
   // MARK: Installed apps

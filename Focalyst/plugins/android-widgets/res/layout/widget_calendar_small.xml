@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_preview_bg"
+    android:padding="10dp">
+
+    <TextView android:id="@+id/cal_weekday" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="TODAY" android:textColor="#3781FC" android:textSize="9sp" android:textStyle="bold" />
+    <TextView android:id="@+id/cal_day" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold" />
+
+    <TextView android:id="@+id/cal_empty" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:text="No Events Today" android:textColor="#94A3B8" android:textSize="11sp" android:visibility="gone" />
+
+    <LinearLayout android:id="@+id/cal_row_0" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="vertical" android:background="@drawable/widget_preview_header_bg" android:paddingStart="7dp" android:paddingEnd="7dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:visibility="gone">
+        <TextView android:id="@+id/cal_title_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#3781FC" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" />
+        <TextView android:id="@+id/cal_time_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#93C5FD" android:textSize="8sp" android:singleLine="true" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/cal_row_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:orientation="vertical" android:background="@drawable/widget_preview_item_bg" android:paddingStart="7dp" android:paddingEnd="7dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:visibility="gone">
+        <TextView android:id="@+id/cal_title_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E2E8F0" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" />
+        <TextView android:id="@+id/cal_time_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#94A3B8" android:textSize="8sp" android:singleLine="true" />
+    </LinearLayout>
+</LinearLayout>

@@ -16,7 +16,7 @@ struct VoiceNoteWidget: Widget {
     }
     .configurationDisplayName("Voice Note")
     .description("Start recording a voice note instantly.")
-    .supportedFamilies([.systemSmall])
+    .supportedFamilies([.systemSmall, .systemMedium])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

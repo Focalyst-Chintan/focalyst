@@ -51,6 +51,7 @@ import { OnboardingAuthRouter } from '../src/onboarding/AuthRouter';
 import { OnboardingFollowUps } from '../src/onboarding/followUps';
 import { recordVoiceNoteDeepLink } from '../src/services/voiceNoteIntent';
 import {
+  POMODORO_SESSION_STORAGE_KEY,
   getWidgetPayload,
   initializeWidgetListeners,
   reconcileWidgetsToApp,
@@ -131,6 +132,11 @@ function RootLayoutNav() {
       .catch(() => {
         Appearance.setColorScheme('dark');
       });
+
+    const themeSub = DeviceEventEmitter.addListener('themeChanged', (isDark: boolean) => {
+      Appearance.setColorScheme(isDark ? 'dark' : 'light');
+    });
+    return () => themeSub.remove();
   }, []);
 
   // Safety boot timer: Never block rendering longer than 2.8s
@@ -141,10 +147,23 @@ function RootLayoutNav() {
     return () => clearTimeout(bootTimer);
   }, []);
 
+  const lastUnlockDeepLinkAtRef = useRef<number>(0);
+
   // Intercept Google/Apple OAuth Redirects (Deep Linking)
   useEffect(() => {
     const handleIncomingUrl = async (event: Linking.EventType) => {
       if (!event.url) return;
+      if (event.url.includes('blocking/unlock')) {
+        lastUnlockDeepLinkAtRef.current = Date.now();
+        setTimeout(() => {
+          try {
+            router.push('/blocking/unlock' as any);
+          } catch (navErr) {
+            console.warn('[RootLayout] Unlock deep link navigation error:', navErr);
+          }
+        }, 50);
+        return;
+      }
       // Only the OAuth callback may carry auth tokens. Accepting them from any link would let a
       // crafted URL sign the user into someone else's account.
       const { hostname, path } = Linking.parse(event.url);
@@ -242,6 +261,22 @@ function RootLayoutNav() {
 
     const checkAndNavigateToActivePomodoro = async () => {
       try {
+        if (Date.now() - lastUnlockDeepLinkAtRef.current < 2500) return;
+
+        // Hydrate directly from AsyncStorage first so active/paused sessions survive even if
+        // widget state is stale or absent.
+        const rawPomo = await AsyncStorage.getItem(POMODORO_SESSION_STORAGE_KEY);
+        if (rawPomo) {
+          const saved = JSON.parse(rawPomo);
+          const activePhase = saved?.view === 'pomodoro' || saved?.view === 'break' || saved?.phase === 'pomodoro' || saved?.phase === 'break';
+          const isRunningValid = Boolean(saved?.isRunning && typeof saved?.endTimeMs === 'number' && saved.endTimeMs > Date.now());
+          const isPausedValid = Boolean(saved?.isPaused && activePhase);
+          if (isRunningValid || isPausedValid) {
+            router.navigate('/(tabs)/focus' as any);
+            return;
+          }
+        }
+
         await reconcileWidgetsToApp();
         const payload = getWidgetPayload();
         if (payload.pomodoro.isRunning && (payload.pomodoro.endTimeMs ?? 0) > Date.now()) {

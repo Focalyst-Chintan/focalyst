@@ -7,10 +7,10 @@ import {
   Modal,
   Animated,
   Easing,
-  Dimensions,
   PanResponder,
   TextStyle,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -30,8 +30,7 @@ import Reanimated, {
 import { calculateProductivityScore } from '../src/utils/analytics';
 import { markReportDismissedThisWeek } from '../src/utils/reportUtils';
 import { supabase } from '../src/utils/supabase';
-
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+import { useSheetFrame } from '../src/layout/adaptive';
 
 // Monochromatic Blue Palette
 const PALETTE = {
@@ -431,6 +430,7 @@ function CatalystStackedCard({
   deckY,
   registerRef,
 }: CatalystStackedCardProps) {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const localRef = useRef<View | null>(null);
 
   const handlePress = () => {
@@ -441,8 +441,8 @@ function CatalystStackedCard({
         } else {
           onPress(index, {
             x: 0,
-            y: SCREEN_HEIGHT * 0.45,
-            width: SCREEN_WIDTH,
+            y: windowHeight * 0.45,
+            width: windowWidth,
             height: 150,
           });
         }
@@ -450,15 +450,15 @@ function CatalystStackedCard({
     } else {
       onPress(index, {
         x: 0,
-        y: SCREEN_HEIGHT * 0.45,
-        width: SCREEN_WIDTH,
+        y: windowHeight * 0.45,
+        width: windowWidth,
         height: 150,
       });
     }
   };
 
   // Guaranteed-visible scroll-driven cascading stack entrance
-  const enterStart = Math.max(0, deckY - SCREEN_HEIGHT + 40 + index * 75);
+  const enterStart = Math.max(0, deckY - windowHeight + 40 + index * 75);
   const enterEnd = enterStart + 190;
 
   const translateY = scrollY.interpolate({
@@ -569,6 +569,8 @@ function CatalystTakeoverOverlay({
   onClose,
 }: CatalystTakeoverOverlayProps) {
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const sheetFrame = useSheetFrame();
   const card = cards[activeIndex];
 
   const [metricActive, setMetricActive] = useState(false);
@@ -612,11 +614,11 @@ function CatalystTakeoverOverlay({
     return {
       top: interpolate(p, [0, 1], [originRect.y, 0], Extrapolation.CLAMP),
       left: interpolate(p, [0, 1], [originRect.x, 0], Extrapolation.CLAMP),
-      width: interpolate(p, [0, 1], [originRect.width, SCREEN_WIDTH], Extrapolation.CLAMP),
-      height: interpolate(p, [0, 1], [originRect.height, SCREEN_HEIGHT], Extrapolation.CLAMP),
+      width: interpolate(p, [0, 1], [originRect.width, windowWidth], Extrapolation.CLAMP),
+      height: interpolate(p, [0, 1], [originRect.height, windowHeight], Extrapolation.CLAMP),
       borderRadius: interpolate(p, [0, 1], [24, 0], Extrapolation.CLAMP),
     };
-  }, [originRect]);
+  }, [originRect, windowWidth, windowHeight]);
 
   const collapsedLayerStyle = useAnimatedStyle(() => {
     const p = progress.value;
@@ -685,6 +687,7 @@ function CatalystTakeoverOverlay({
           <Reanimated.View
             style={[
               styles.takeoverGradient,
+              sheetFrame,
               {
                 paddingTop: insets.top + 14,
                 paddingBottom: insets.bottom + 20,
@@ -811,6 +814,7 @@ export default function WeeklyReportSheet({
   userId = null,
 }: WeeklyReportSheetProps) {
   const insets = useSafeAreaInsets();
+  const sheetFrame = useSheetFrame();
   const scrollY = useRef(new Animated.Value(0)).current;
   const [deckY, setDeckY] = useState(560);
 
@@ -1041,6 +1045,7 @@ export default function WeeklyReportSheet({
           { backgroundColor: screenBg, paddingTop: insets.top + 10 },
         ]}
       >
+        <View style={[{ flex: 1 }, sheetFrame]}>
         {/* Minimalist Top Bar */}
         <View style={styles.topHeaderBar}>
           <View style={styles.headerTitleCol}>
@@ -1588,6 +1593,7 @@ export default function WeeklyReportSheet({
             )}
           </View>
         </Animated.ScrollView>
+        </View>
 
         {/* Full-Screen Takeover Overlay when a Catalyst Card is tapped */}
         {isPro && takeoverIndex !== null && originRect !== null && (

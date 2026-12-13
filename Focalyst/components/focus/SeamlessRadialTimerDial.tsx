@@ -68,22 +68,25 @@ export const SeamlessRadialTimerDial: React.FC<SeamlessRadialTimerDialProps> = (
                 id="focalystBlueWedge"
                 cx={String(half)}
                 cy={String(half)}
+                r={String(half)}
                 rx={String(half)}
                 ry={String(half)}
                 fx={String(half)}
                 fy={String(half)}
                 gradientUnits="userSpaceOnUse"
               >
-                <Stop offset="0%" stopColor="#1951fc" stopOpacity="0.55" />
-                <Stop offset="55%" stopColor="#0b2cb1" stopOpacity="0.35" />
-                <Stop offset="85%" stopColor="#03195b" stopOpacity="0.10" />
-                <Stop offset="100%" stopColor="#03195b" stopOpacity="0" />
+                <Stop offset="0%" stopColor="#3781fc" stopOpacity="0.62" />
+                <Stop offset="32%" stopColor="#1951fc" stopOpacity="0.46" />
+                <Stop offset="62%" stopColor="#0b2cb1" stopOpacity="0.24" />
+                <Stop offset="84%" stopColor="#05195e" stopOpacity="0.07" />
+                <Stop offset="100%" stopColor="#08090C" stopOpacity="0" />
               </RadialGradient>
             ) : (
               <RadialGradient
                 id="focalystBlueWedge"
                 cx={String(half)}
                 cy={String(half)}
+                r={String(half)}
                 rx={String(half)}
                 ry={String(half)}
                 fx={String(half)}

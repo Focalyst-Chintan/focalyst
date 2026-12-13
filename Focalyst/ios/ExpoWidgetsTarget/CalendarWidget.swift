@@ -16,7 +16,7 @@ struct CalendarWidget: Widget {
     }
     .configurationDisplayName("Calendar & Reminders")
     .description("View today’s date, calendar schedule, and reminder events.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
 
     if #available(iOS 17.0, *) {
       return config.contentMarginsDisabled()

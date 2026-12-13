@@ -12,7 +12,7 @@ export type SystemColorScheme = 'light' | 'dark';
 
 export type WidgetEnv = {
   colorScheme?: SystemColorScheme;
-  widgetFamily?: 'systemSmall' | 'systemMedium' | 'systemLarge';
+  widgetFamily?: 'systemSmall' | 'systemMedium' | 'systemLarge' | 'systemExtraLarge';
   widgetRenderingMode?: 'fullColor' | 'accented' | 'vibrant';
 };
 
@@ -103,6 +103,7 @@ export type CalendarEventItem = {
   id: string;
   title: string;
   timeLabel: string; // e.g. "09:00 - 10:45", "9–10PM", or "All-day"
+  sortTime?: string; // HH:MM for chronological sorting
   category?: string;
   accentColor?: string;
   completed?: boolean;

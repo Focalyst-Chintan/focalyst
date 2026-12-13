@@ -36,8 +36,8 @@ export const OutageStatusBanner: React.FC = () => {
   const sheetText = forced
     ? state.remoteConfig.explainer
     : showOffline
-      ? "Changes are saved on this iPhone and will sync when you're back online."
-      : "We can't reach Focalyst's servers right now. You can keep using the app; anything you add is saved on this iPhone and will sync automatically when the connection is back.";
+      ? "Changes are saved on this phone and will sync when you're back online."
+      : "We can't reach Focalyst's servers right now. You can keep using the app; anything you add is saved on this phone and will sync automatically when the connection is back.";
   const bannerTitle = forced
     ? state.remoteConfig.shortBannerText
     : showOffline
@@ -46,8 +46,8 @@ export const OutageStatusBanner: React.FC = () => {
         ? "Can't reach Focalyst right now · Retrying now"
         : `Can't reach Focalyst right now · Retrying in ${state.secondsUntilNextCheck}s`;
   const bannerSub = showOffline
-    ? "Changes are saved on this iPhone and will sync when you're back online."
-    : `Tap for details${state.pendingSyncCount > 0 ? ` · ${state.pendingSyncCount} saved on this iPhone` : ''}`;
+    ? "Changes are saved on this phone and will sync when you're back online."
+    : `Tap for details${state.pendingSyncCount > 0 ? ` · ${state.pendingSyncCount} saved on this phone` : ''}`;
 
   // Ensure banner content clears the iPhone Dynamic Island & Status Bar completely
   const topSafePadding =
@@ -116,8 +116,8 @@ export const OutageStatusBanner: React.FC = () => {
               <Text style={styles.sectionHeading}>YOUR DATA IS SAFE</Text>
               <Text style={styles.safeText}>
                 {state.pendingSyncCount > 0
-                  ? `You have ${state.pendingSyncCount} logged item(s) safely stored on your iPhone. They will sync to the cloud automatically as soon as the connection returns.`
-                  : 'All your data is safely stored on your iPhone. Anything you log right now will queue locally and sync automatically once servers recover.'}
+                  ? `You have ${state.pendingSyncCount} logged item(s) safely stored on your phone. They will sync to the cloud automatically as soon as the connection returns.`
+                  : 'All your data is safely stored on your phone. Anything you log right now will queue locally and sync automatically once servers recover.'}
               </Text>
             </View>
 

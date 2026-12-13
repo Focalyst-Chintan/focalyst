@@ -24,12 +24,14 @@ class AppBlockerAccessibilityService : AccessibilityService() {
   private var keyboardPackages: Set<String> = emptySet()
   private var keyboardsReadAt = 0L
   private var launcherPackage: String? = null
+  private var dialerPackage: String? = null
   private var lastAttemptPackage: String? = null
   private var lastAttemptAt = 0L
 
   override fun onServiceConnected() {
     super.onServiceConnected()
     launcherPackage = AppUsageHelper.defaultLauncherPackage(this)
+    dialerPackage = AppUsageHelper.defaultDialerPackage(this)
     BlockerSharedPrefs.setPermissionLost(this, false)
   }
 
@@ -41,7 +43,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     if (pkg == "com.android.systemui" || pkg in keyboards()) return
     lastForegroundPackage = pkg
 
-    if (pkg == packageName || pkg == "com.android.settings" || pkg == launcherPackage) return
+    if (pkg == packageName || pkg == "com.android.settings" || pkg == launcherPackage || pkg == dialerPackage) return
     if (!BlockerSharedPrefs.shouldBlock(this, pkg)) return
 
     val now = SystemClock.elapsedRealtime()
@@ -50,7 +52,9 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     }
     lastAttemptPackage = pkg
     lastAttemptAt = now
-    ShieldActivity.launch(this, pkg)
+    if (!ShieldActivity.launch(this, pkg)) {
+      performGlobalAction(GLOBAL_ACTION_HOME)
+    }
   }
 
   override fun onInterrupt() = Unit
@@ -61,6 +65,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
       val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
       keyboardPackages = imm?.enabledInputMethodList?.map { it.packageName }?.toSet() ?: emptySet()
       launcherPackage = AppUsageHelper.defaultLauncherPackage(this)
+      dialerPackage = AppUsageHelper.defaultDialerPackage(this)
       keyboardsReadAt = now
     }
     return keyboardPackages

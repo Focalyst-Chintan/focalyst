@@ -42,7 +42,10 @@ export async function transcribeAudioUri(audioUri: string): Promise<string> {
  * Cleans grammar/punctuation and summarizes ONLY what the user actually said
  * via the authenticated Focalyst backend (/api/ai/voice-summary).
  */
-export async function processTranscriptWithAI(rawTranscript: string): Promise<ProcessedVoiceNote> {
+export async function processTranscriptWithAI(
+  rawTranscript: string,
+  options?: { previousSummary?: string; isRegenerate?: boolean }
+): Promise<ProcessedVoiceNote> {
   if (!rawTranscript || !rawTranscript.trim()) {
     return {
       title: 'Voice Note',
@@ -72,6 +75,8 @@ export async function processTranscriptWithAI(rawTranscript: string): Promise<Pr
       body: JSON.stringify({
         transcript: rawTranscript.trim(),
         skipSave: true,
+        ...(options?.previousSummary !== undefined ? { previousSummary: options.previousSummary } : {}),
+        ...(options?.isRegenerate !== undefined ? { isRegenerate: options.isRegenerate } : {}),
       }),
     });
 

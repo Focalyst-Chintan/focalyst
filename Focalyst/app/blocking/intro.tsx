@@ -7,7 +7,7 @@ import { cardShadow, type, useBlockingTheme } from '../../constants/blockingThem
 import { useBlocking } from '../../src/blocking/BlockingContext';
 import { exitToFocus } from '../../src/blocking/setupNav';
 import { SetupScreen } from '../../components/blocking/SetupScreen';
-import { CircleIconButton, PrimaryButton, TextButton } from '../../components/blocking/Buttons';
+import { CircleIconButton, PrimaryButton } from '../../components/blocking/Buttons';
 import { ProgressRing, RING_SIZES } from '../../components/blocking/ProgressRing';
 import { GroupDivider } from '../../components/blocking/Form';
 
@@ -42,12 +42,7 @@ export default function BlockingIntro() {
           <CircleIconButton icon="close" onPress={() => exitToFocus(router)} accessibilityLabel="Close" />
         </View>
       }
-      footer={
-        <>
-          <PrimaryButton label="Set up blocking" onPress={start} />
-          <TextButton label="Not now" onPress={() => exitToFocus(router)} />
-        </>
-      }
+      footer={<PrimaryButton label="Continue" onPress={start} />}
     >
       <View style={styles.hero}>
         <ProgressRing {...RING_SIZES.intro} progress={0.7} animateIn>

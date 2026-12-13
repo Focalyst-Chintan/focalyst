@@ -162,7 +162,10 @@ object BlockerSharedPrefs {
       .remove(Key.unlockTargetPackage)
       .remove(Key.unlockTargetTimestamp)
       .apply()
-    resetLog(context, sessionId)
+    // Only reset telemetry when starting a genuinely new session so shield re-applies never wipe prior counts.
+    if (readLog(context).optString("sessionId") != sessionId) {
+      resetLog(context, sessionId)
+    }
   }
 
   fun endSession(context: Context) = synchronized(lock) {

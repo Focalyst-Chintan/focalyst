@@ -27,6 +27,7 @@ import {
   purchaseErrorListener,
   finishTransaction,
   fetchProducts,
+  type ProductOrSubscription,
   type Purchase,
 } from 'expo-iap';
 
@@ -59,6 +60,179 @@ const MONTHLY_SKU = 'online.focalyst.monthly';
 const YEARLY_SKU = 'online.focalyst.yearly';
 const LIFETIME_SKU = 'online.focalyst.lifetime';
 
+interface StorePriceInfo {
+  formattedPrice: string;
+  numericPrice: number;
+  currencyCode: string;
+}
+
+type RawPricingPhase = {
+  formattedPrice?: string | null;
+  priceAmountMicros?: string | number | null;
+  priceCurrencyCode?: string | null;
+  recurrenceMode?: number | null;
+};
+
+type RawSubscriptionOffer = {
+  pricingPhases?: { pricingPhaseList?: RawPricingPhase[] | null } | null;
+  pricingPhasesAndroid?: { pricingPhaseList?: RawPricingPhase[] | null } | null;
+};
+
+type RawOneTimeOffer = {
+  formattedPrice?: string | null;
+  priceAmountMicros?: string | number | null;
+  priceCurrencyCode?: string | null;
+};
+
+function pickPaidPricingPhase(phases: RawPricingPhase[] | null | undefined): RawPricingPhase | undefined {
+  if (!Array.isArray(phases) || phases.length === 0) return undefined;
+  const paidPhases = phases.filter((phase) => Number(phase.priceAmountMicros) > 0);
+  if (paidPhases.length === 0) return undefined;
+  // Prefer the infinite recurring base phase (recurrenceMode === 1) over introductory phases
+  return paidPhases.find((phase) => phase.recurrenceMode === 1) ?? paidPhases[paidPhases.length - 1];
+}
+
+function extractStorePrice(product?: ProductOrSubscription): StorePriceInfo | null {
+  if (!product) return null;
+
+  const raw = product as ProductOrSubscription & {
+    localizedPrice?: string | null;
+    subscriptionOfferDetailsAndroid?: RawSubscriptionOffer[] | null;
+    subscriptionOfferDetails?: RawSubscriptionOffer[] | null;
+    oneTimePurchaseOfferDetailsAndroid?: RawOneTimeOffer[] | null;
+    oneTimePurchaseOfferDetails?: RawOneTimeOffer | RawOneTimeOffer[] | null;
+  };
+
+  // 1. Android Subscriptions (Google Play Billing v5+)
+  const androidSubOffers: RawSubscriptionOffer[] = [
+    ...(raw.subscriptionOfferDetailsAndroid ?? []),
+    ...(raw.subscriptionOfferDetails ?? []),
+    ...(raw.subscriptionOffers ?? []),
+  ];
+  for (const offer of androidSubOffers) {
+    const phase =
+      pickPaidPricingPhase(offer.pricingPhases?.pricingPhaseList) ??
+      pickPaidPricingPhase(offer.pricingPhasesAndroid?.pricingPhaseList);
+    if (phase?.formattedPrice && phase.priceCurrencyCode) {
+      const numericPrice = Number(phase.priceAmountMicros) / 1_000_000;
+      if (Number.isFinite(numericPrice) && numericPrice > 0) {
+        return {
+          formattedPrice: phase.formattedPrice,
+          numericPrice,
+          currencyCode: phase.priceCurrencyCode,
+        };
+      }
+    }
+  }
+
+  // 2. Android One-Time / Lifetime
+  const rawOneTime = raw.oneTimePurchaseOfferDetailsAndroid ?? raw.oneTimePurchaseOfferDetails;
+  const oneTimeOffers = Array.isArray(rawOneTime) ? rawOneTime : rawOneTime ? [rawOneTime] : [];
+  const oneTimeOffer =
+    oneTimeOffers.find((offer) => Number(offer.priceAmountMicros) > 0) ?? oneTimeOffers[0];
+  if (oneTimeOffer?.formattedPrice && oneTimeOffer.priceCurrencyCode) {
+    const numericPrice = Number(oneTimeOffer.priceAmountMicros) / 1_000_000;
+    if (Number.isFinite(numericPrice) && numericPrice > 0) {
+      return {
+        formattedPrice: oneTimeOffer.formattedPrice,
+        numericPrice,
+        currencyCode: oneTimeOffer.priceCurrencyCode,
+      };
+    }
+  }
+
+  // 3. iOS / Standard expo-iap fields
+  const formattedPrice = raw.displayPrice || raw.localizedPrice || '';
+  const numericPrice = raw.price != null ? Number(raw.price) : NaN;
+  const currencyCode = raw.currency || '';
+  if (formattedPrice) {
+    return {
+      formattedPrice,
+      numericPrice: Number.isFinite(numericPrice) ? numericPrice : 0,
+      currencyCode,
+    };
+  }
+
+  return null;
+}
+
+function getProductIdentifier(product: ProductOrSubscription): string {
+  const raw = product as ProductOrSubscription & { productId?: string | null };
+  return (raw.id || raw.productId || '').trim();
+}
+
+function mergeStoreProducts(
+  prev: ProductOrSubscription[],
+  incoming: ProductOrSubscription[]
+): ProductOrSubscription[] {
+  const map = new Map<string, ProductOrSubscription>();
+  for (const item of prev) {
+    const key = getProductIdentifier(item).toLowerCase();
+    if (key) map.set(key, item);
+  }
+  for (const item of incoming) {
+    const key = getProductIdentifier(item).toLowerCase();
+    if (key) map.set(key, item);
+  }
+  return Array.from(map.values());
+}
+
+function findStoreProduct(
+  products: ProductOrSubscription[],
+  sku: string
+): ProductOrSubscription | undefined {
+  const target = sku.toLowerCase();
+  return (
+    products.find((p) => getProductIdentifier(p).toLowerCase() === target) ??
+    products.find((p) => getProductIdentifier(p).toLowerCase().includes(target))
+  );
+}
+
+function isIndiaRegion(): boolean {
+  try {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (timeZone === 'Asia/Kolkata' || timeZone === 'Asia/Calcutta') {
+      return true;
+    }
+  } catch {
+    // Ignore Intl errors
+  }
+  try {
+    const numLocale = Intl.NumberFormat().resolvedOptions().locale ?? '';
+    const dateLocale = Intl.DateTimeFormat().resolvedOptions().locale ?? '';
+    const regionRegex = /[-_]IN(?:$|[-_])/i;
+    if (regionRegex.test(numLocale) || regionRegex.test(dateLocale)) {
+      return true;
+    }
+  } catch {
+    // Ignore Intl errors
+  }
+  return false;
+}
+
+function formatMonthlyEquivalent(yearlyPrice: StorePriceInfo, indiaFallback: boolean): string {
+  if (!yearlyPrice.currencyCode || !Number.isFinite(yearlyPrice.numericPrice) || yearlyPrice.numericPrice <= 0) {
+    return indiaFallback ? '₹83' : '$3.33';
+  }
+  try {
+    if (yearlyPrice.currencyCode.toUpperCase() === 'INR') {
+      return new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        maximumFractionDigits: 0,
+      }).format(yearlyPrice.numericPrice / 12);
+    }
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: yearlyPrice.currencyCode,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(yearlyPrice.numericPrice / 12);
+  } catch {
+    return indiaFallback ? '₹83' : '$3.33';
+  }
+}
+
 export default function PaywallScreen() {
   const router = useRouter();
   const { refreshProfile } = useUser();
@@ -73,6 +247,24 @@ export default function PaywallScreen() {
   const [isAnnualLoading, setIsAnnualLoading] = useState(false);
   const [isLifetimeLoading, setIsLifetimeLoading] = useState(false);
   const [isRestoreLoading, setIsRestoreLoading] = useState(false);
+  const [storeProducts, setStoreProducts] = useState<ProductOrSubscription[]>([]);
+
+  const indiaRegion = isIndiaRegion();
+  const fallbackMonthly: StorePriceInfo = indiaRegion
+    ? { formattedPrice: '₹99', numericPrice: 99, currencyCode: 'INR' }
+    : { formattedPrice: '$4.99', numericPrice: 4.99, currencyCode: 'USD' };
+  const fallbackYearly: StorePriceInfo = indiaRegion
+    ? { formattedPrice: '₹999', numericPrice: 999, currencyCode: 'INR' }
+    : { formattedPrice: '$39.99', numericPrice: 39.99, currencyCode: 'USD' };
+  const fallbackLifetime: StorePriceInfo = indiaRegion
+    ? { formattedPrice: '₹2,999', numericPrice: 2999, currencyCode: 'INR' }
+    : { formattedPrice: '$99.99', numericPrice: 99.99, currencyCode: 'USD' };
+
+  const monthlyPrice = extractStorePrice(findStoreProduct(storeProducts, MONTHLY_SKU)) ?? fallbackMonthly;
+  const yearlyPrice = extractStorePrice(findStoreProduct(storeProducts, YEARLY_SKU)) ?? fallbackYearly;
+  const lifetimePrice = extractStorePrice(findStoreProduct(storeProducts, LIFETIME_SKU)) ?? fallbackLifetime;
+
+  const yearlyMonthlyEquivalent = formatMonthlyEquivalent(yearlyPrice, indiaRegion);
 
   const routeToFreeDashboard = () => {
     if (isOnboarding) {
@@ -125,20 +317,26 @@ export default function PaywallScreen() {
         try {
 
           const iapSkus = [MONTHLY_SKU, YEARLY_SKU, LIFETIME_SKU];
-          await fetchProducts({
+          const fetchedProducts = await fetchProducts({
             skus: iapSkus,
             type: 'all',
           });
+          if (fetchedProducts?.length) {
+            setStoreProducts((prev) => mergeStoreProducts(prev, fetchedProducts));
+          }
         } catch (fetchError) {
           console.warn('Initial sandbox product fetch failed. Retrying in 1.5s...', fetchError);
           // Wait 1.5 seconds and retry fetching to handle sandbox delays gracefully
           await new Promise((resolve) => setTimeout(resolve, 1500));
           try {
             const iapSkus = [MONTHLY_SKU, YEARLY_SKU, LIFETIME_SKU];
-            await fetchProducts({
+            const fetchedProducts = await fetchProducts({
               skus: iapSkus,
               type: 'all',
             });
+            if (fetchedProducts?.length) {
+              setStoreProducts((prev) => mergeStoreProducts(prev, fetchedProducts));
+            }
 
           } catch (retryError) {
             console.warn('Failed to cache products on retry:', retryError);
@@ -447,9 +645,8 @@ export default function PaywallScreen() {
 
               {/* Price */}
               <View style={styles.priceRow}>
-                <Text style={styles.currencySign}>$ </Text>
                 <Text style={styles.priceNumber}>
-                  {billingCycle === 'yearly' ? '39.99' : '4.99'}
+                  {billingCycle === 'yearly' ? yearlyPrice.formattedPrice : monthlyPrice.formattedPrice}
                 </Text>
                 <Text style={styles.pricePeriod}>
                   {billingCycle === 'yearly' ? '/ year' : '/ month'}
@@ -458,7 +655,7 @@ export default function PaywallScreen() {
 
               <Text style={styles.billedText}>
                 {billingCycle === 'yearly' 
-                  ? 'Equivalent to $3.33/month' 
+                  ? `Equivalent to ${yearlyMonthlyEquivalent}/month`
                   : 'Billed monthly'
                 }
               </Text>
@@ -494,10 +691,7 @@ export default function PaywallScreen() {
                   {isLifetimeLoading ? (
                     <ActivityIndicator size="small" color={BRAND_BLUE} />
                   ) : (
-                    <>
-                      <Text style={styles.lifetimePriceSign}>$</Text>
-                      <Text style={styles.lifetimePriceNumber}>99.99</Text>
-                    </>
+                    <Text style={styles.lifetimePriceNumber}>{lifetimePrice.formattedPrice}</Text>
                   )}
                 </View>
               </View>
@@ -546,11 +740,11 @@ export default function PaywallScreen() {
         <Text style={styles.disclaimerText}>
           {billingCycle === 'yearly' ? (
             <>
-              7 days free trial, then <Text style={styles.boldPrice}>$39.99</Text>/year
+              7 days free trial, then <Text style={styles.boldPrice}>{yearlyPrice.formattedPrice}</Text>/year
             </>
           ) : (
             <>
-              7 days free trial, then <Text style={styles.boldPrice}>$4.99</Text>/month
+              7 days free trial, then <Text style={styles.boldPrice}>{monthlyPrice.formattedPrice}</Text>/month
             </>
           )}
         </Text>
