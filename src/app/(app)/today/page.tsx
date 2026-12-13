@@ -14,6 +14,7 @@ import dynamic from 'next/dynamic';
 import { useAuth } from '@/context/AuthContext';
 import { usePlan, TaskItem, HabitItem } from '@/context/PlanContext';
 import { createClient } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api/client';
 import { localDateStr, parseYMDToLocalNoon } from '@/lib/utils/date';
 
 const TodayFocusChart = dynamic(
@@ -452,17 +453,9 @@ export default function TodayPage() {
 
   const countdownsFetcher = useCallback(async () => {
     if (!user) return [];
-    const { data, error } = await supabase
-      .from('countdowns')
-      .select('id, user_id, title, target_date, is_active, color, icon')
-      .eq('user_id', user.id)
-      .order('target_date', { ascending: true });
-    if (error) {
-      console.warn('Error fetching countdowns on today:', error);
-      throw error;
-    }
-    return data || [];
-  }, [user, supabase]);
+    const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true');
+    return res?.countdowns || [];
+  }, [user]);
 
   const countdownsKey = user ? `countdowns:${user.id}` : null;
   const { data: cachedCountdowns, mutate: mutateCountdowns } = useData(countdownsKey, countdownsFetcher);

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
-import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { FREE_TIER_LIMITS } from '@/lib/featureGates'
 
 import { Countdown } from '@/types'
@@ -12,7 +12,6 @@ import { MoreHorizontal, Plus } from 'lucide-react'
 
 export default function CountdownSection({ userId, userPlan }: { userPlan: string, userId: string }) {
     const router = useRouter()
-    const supabase = createClient()
     const { t } = useTranslation()
 
     const [countdowns, setCountdowns] = useState<Countdown[]>([])
@@ -21,21 +20,21 @@ export default function CountdownSection({ userId, userPlan }: { userPlan: strin
 
     useEffect(() => {
         const fetchCountdowns = async () => {
-            const { data } = await supabase
-                .from('countdowns')
-                .select('id, user_id, event_name, target_date, is_active')
-                .eq('user_id', userId)
-                .eq('is_active', true)
-                .order('target_date', { ascending: true })
-            setCountdowns(data || [])
-            setLoading(false)
+            try {
+                const res = await apiFetch<{ countdowns: Countdown[] }>('/api/countdowns?active=true')
+                setCountdowns(res?.countdowns || [])
+            } catch (err) {
+                console.warn('Error fetching countdowns:', err)
+            } finally {
+                setLoading(false)
+            }
         }
         fetchCountdowns()
-    }, [userId, supabase])
+    }, [userId])
 
     const handleDelete = async (id: string) => {
         if (confirm('Are you sure you want to delete this countdown?')) {
-            await supabase.from('countdowns').delete().eq('id', id)
+            await apiFetch(`/api/countdowns?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
             setCountdowns(prev => prev.filter(c => c.id !== id))
         }
     }

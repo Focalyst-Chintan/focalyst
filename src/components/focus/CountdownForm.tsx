@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
+import { emitDataChanged } from '@/lib/events'
 import { useAuth } from '@/context/AuthContext'
 import { FREE_TIER_LIMITS } from '@/lib/featureGates'
 
@@ -22,7 +23,6 @@ export default function CountdownForm({
     const { user } = useAuth()
     const isFree = userPlan === 'free'
     const router = useRouter()
-    const supabase = createClient()
 
     const [eventName, setEventName] = useState('')
     const [targetDate, setTargetDate] = useState('')
@@ -34,22 +34,22 @@ export default function CountdownForm({
     useEffect(() => {
         if (id) {
             const fetchCountdown = async () => {
-                const { data, error } = await supabase
-                    .from('countdowns')
-                    .select('id, event_name, target_date')
-                    .eq('id', id)
-                    .single()
-
-                if (data) {
-                    setEventName(data.event_name)
-                    setTargetDate(data.target_date)
-                    // if reminder toggles are in schema, we would set it. but schema only has "icon", "color", "is_active", etc. So we just simulate it.
+                try {
+                    const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns')
+                    const found = (res?.countdowns || []).find((c) => c.id === id)
+                    if (found) {
+                        setEventName(found.event_name)
+                        setTargetDate(found.target_date)
+                    }
+                } catch (err) {
+                    console.warn('Error fetching countdown:', err)
+                } finally {
+                    setLoading(false)
                 }
-                setLoading(false)
             }
             fetchCountdown()
         }
-    }, [id, supabase])
+    }, [id])
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -62,9 +62,7 @@ export default function CountdownForm({
             return
         }
 
-        // Forcefully await a fresh session immediately to update headers and prevent RLS failures
-        const { data: { session } } = await supabase.auth.getSession()
-        const currentUserId = session?.user?.id || user?.id || userId
+        const currentUserId = user?.id || userId
 
         if (!currentUserId) {
             setError('User is not authenticated')
@@ -74,17 +72,16 @@ export default function CountdownForm({
 
         // Feature Limits
         if (isFree && !id) {
-            // Check count limit
-            const { count } = await supabase
-                .from('countdowns')
-                .select('*', { count: 'exact', head: true })
-                .eq('user_id', currentUserId)
-                .eq('is_active', true)
-
-            if (count !== null && count >= FREE_TIER_LIMITS.countdowns) {
-                router.push('/paywall')
-                setSubmitting(false)
-                return
+            try {
+                const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true')
+                const count = (res?.countdowns || []).length
+                if (count >= FREE_TIER_LIMITS.countdowns) {
+                    router.push('/paywall')
+                    setSubmitting(false)
+                    return
+                }
+            } catch {
+                // ignore count check failure
             }
         }
 
@@ -101,32 +98,24 @@ export default function CountdownForm({
             }
         }
 
-        const payload = {
-            user_id: currentUserId,
-            event_name: eventName,
-            target_date: targetDate,
-            is_active: true
-        }
-
         let success = false
-        if (id) {
-            const { error: updateError } = await supabase.from('countdowns').update(payload).eq('id', id)
-            if (updateError) {
-                setError(updateError.message)
-            } else {
-                success = true
-            }
-        } else {
-            // Explicitly pass payload mapped inside an array for RLS insert policy alignment
-            const { error: insertError } = await supabase.from('countdowns').insert([payload])
-            if (insertError) {
-                setError(insertError.message)
-            } else {
-                success = true
-            }
+        try {
+            await apiFetch('/api/countdowns', {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...(id ? { id } : {}),
+                    event_name: eventName,
+                    target_date: targetDate,
+                    is_active: true,
+                }),
+            })
+            success = true
+        } catch (err: any) {
+            setError(err?.message || 'Failed to save countdown')
         }
 
         if (success) {
+            emitDataChanged('countdown')
             onSaved?.()
             if (navigateAfterSave) {
                 router.push('/focus')

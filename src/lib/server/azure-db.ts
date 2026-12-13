@@ -2121,7 +2121,7 @@ export async function getCountdownsByUser(
   activeOnly = false
 ): Promise<CountdownRecord[]> {
   return withUserDb(userId, async (client) => {
-    let sql = 'select * from public.countdowns where user_id = $1';
+    let sql = `select id, user_id, event_name, to_char(target_date, 'YYYY-MM-DD') as target_date, icon, color, is_active, created_at from public.countdowns where user_id = $1`;
     const params: any[] = [userId];
     if (activeOnly) {
       sql += ' and is_active = true';
@@ -2153,7 +2153,7 @@ export async function upsertCountdown(
         color = excluded.color,
         is_active = excluded.is_active
       where public.countdowns.user_id = excluded.user_id
-      returning *`,
+      returning id, user_id, event_name, to_char(target_date, 'YYYY-MM-DD') as target_date, icon, color, is_active, created_at`,
       [
         id,
         userId,

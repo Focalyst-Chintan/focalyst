@@ -21,6 +21,7 @@ import Svg, { Defs, RadialGradient as SvgRadialGradient, Stop, Rect } from 'reac
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
@@ -831,15 +832,8 @@ export default function FocusTab() {
       const freshCountdowns = await queryCache.fetchWithCache(
         cacheKey,
         async () => {
-          const { data, error } = await supabase
-            .from('countdowns')
-            .select('*')
-            .eq('user_id', uid)
-            .eq('is_active', true)
-            .order('created_at', { ascending: false });
-
-          if (error) throw error;
-          return data || [];
+          const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true');
+          return res?.countdowns || [];
         },
         120_000,
         forceRefresh || queryCache.isStale(cacheKey)
@@ -864,17 +858,23 @@ export default function FocusTab() {
           }
         }
 
-        // Silently mark redundant duplicates as inactive in Supabase in the background
+        // Silently mark redundant duplicates as inactive in Azure in the background
         if (duplicateIdsToDeactivate.length > 0) {
-          supabase
-            .from('countdowns')
-            .update({ is_active: false })
-            .in('id', duplicateIdsToDeactivate)
-            .then(({ error }) => {
-              if (error) {
-                console.warn('Failed to deactivate duplicate countdowns in background:', error);
-              }
+          for (const dupId of duplicateIdsToDeactivate) {
+            const dupItem = freshCountdowns.find((c: any) => c.id === dupId);
+            if (!dupItem) continue;
+            apiFetch('/api/countdowns', {
+              method: 'POST',
+              body: JSON.stringify({
+                id: dupItem.id,
+                event_name: dupItem.event_name,
+                target_date: dupItem.target_date,
+                is_active: false,
+              }),
+            }).catch((error) => {
+              console.warn('Failed to deactivate duplicate countdown in background:', error);
             });
+          }
         }
 
         // Hydrate showHoursMinutes from local storage
@@ -1584,17 +1584,16 @@ export default function FocusTab() {
 
       if (editingCountdown) {
         // Update countdown
-        const { data, error } = await supabase
-          .from('countdowns')
-          .update({
+        const res = await apiFetch<{ countdown: any }>('/api/countdowns', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: editingCountdown.id,
             event_name: eventName.trim(),
             target_date: dateString,
-          })
-          .eq('id', editingCountdown.id)
-          .select()
-          .single();
-
-        if (error) throw error;
+            is_active: editingCountdown.is_active ?? true,
+          }),
+        });
+        const data = res?.countdown;
 
         // Immediate optimistic update in state & cache
         const updatedItem = data || {
@@ -1619,20 +1618,15 @@ export default function FocusTab() {
           return;
         }
 
-        const { data, error } = await supabase
-          .from('countdowns')
-          .insert([
-            {
-              user_id: currentUserId,
-              event_name: eventName.trim(),
-              target_date: dateString,
-              is_active: true,
-            },
-          ])
-          .select()
-          .single();
-
-        if (error) throw error;
+        const res = await apiFetch<{ countdown: any }>('/api/countdowns', {
+          method: 'POST',
+          body: JSON.stringify({
+            event_name: eventName.trim(),
+            target_date: dateString,
+            is_active: true,
+          }),
+        });
+        const data = res?.countdown;
 
         // Immediate optimistic update in state & cache
         if (data) {
@@ -1681,12 +1675,9 @@ export default function FocusTab() {
         queryCache.setSync(`user:${targetUserId}:countdowns`, nextList);
       }
 
-      const { error } = await supabase
-        .from('countdowns')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
+      await apiFetch(`/api/countdowns?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
 
       if (targetUserId) {
         await fetchCountdowns(targetUserId, true);
