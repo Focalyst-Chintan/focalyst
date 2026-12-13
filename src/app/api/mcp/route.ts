@@ -11,8 +11,9 @@ export const maxDuration = 30;
 
 const MAX_BODY_BYTES = 256 * 1024;
 
-const INSTRUCTIONS = `Focalyst is the user's productivity app: tasks, habits, focus sessions (Pomodoro), countdowns and notes, including voice notes with transcripts and summaries. Use these tools to answer questions about the user's own Focalyst data and to add things they ask for.
+const INSTRUCTIONS = `Focalyst is the user's productivity app: tasks, calendar events and reminders, habits, focus sessions (Pomodoro), countdowns and notes, including voice notes with transcripts and summaries. Use these tools to answer questions about the user's own Focalyst data and to add things they ask for.
 - For a general picture of the user's day, call get_today first. It is cheaper than several list calls.
+- For scheduled events, time blocks, all-day events, and timed or repeating reminders (e.g. "Remind me tomorrow at 4 PM to call the designer"), use create_calendar_event and list_calendar_events. Use create_task for to-do items.
 - Dates are YYYY-MM-DD in the user's time zone, which every response includes.
 - Every call uses Focalyst MCP credits and each response shows how many are left. Don't repeat a call for data you already have in this conversation.
 - Before you create, complete or log anything, confirm the details with the user.

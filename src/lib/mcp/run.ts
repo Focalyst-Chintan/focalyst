@@ -20,7 +20,9 @@ export type ToolName =
   | 'complete_task'
   | 'create_habit'
   | 'log_habit'
-  | 'create_countdown';
+  | 'create_countdown'
+  | 'list_calendar_events'
+  | 'create_calendar_event';
 
 export type ToolCtx = {
   sb: SupabaseClient;
