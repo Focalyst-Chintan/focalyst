@@ -143,7 +143,7 @@ export function registerHabitTools(server: McpServer, { writes }: { writes: bool
         throw new McpUserError('Date must be today or up to 7 days back.');
       }
       try {
-        const row = await logHabit(userId, args.habit_id, targetDate);
+        const { log: row } = await logHabit(userId, args.habit_id, targetDate);
         return {
           logged: { id: row.id, habit_id: row.habit_id, date: String(row.completed_date).slice(0, 10) },
           note: PHONE_NOTE,

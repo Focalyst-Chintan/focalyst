@@ -1,4 +1,10 @@
-import { Pool, type PoolConfig, type PoolClient } from 'pg';
+import { Pool, types, type PoolConfig, type PoolClient } from 'pg';
+import { getLevelFromXp } from '@/lib/xp/levels';
+
+// Return PostgreSQL DATE (OID 1082) columns as exact "YYYY-MM-DD" strings
+// instead of JS Date objects (which JSON-serialize to "YYYY-MM-DDT00:00:00.000Z"
+// and shift/break string comparisons). Keep TIMESTAMP / TIMESTAMPTZ unchanged.
+types.setTypeParser(types.builtins.DATE, (val: string) => val);
 
 let pool: Pool | null = null;
 
@@ -40,13 +46,18 @@ export function getAzurePool(): Pool | null {
 
   if (!pool) {
     const config = parseAzureConnectionString(connectionString);
+    const caCert = process.env.AZURE_POSTGRES_CA_CERT;
     pool = new Pool({
       ...config,
-      ssl: {
-        rejectUnauthorized: false,
-      },
+      ssl: caCert
+        ? { ca: caCert, rejectUnauthorized: true }
+        : { rejectUnauthorized: false },
       max: 10,
-      connectionTimeoutMillis: 5000,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+    });
+    pool.on('error', (err) => {
+      console.error('[azure-db] Unexpected idle client error:', err);
     });
   }
 
@@ -1297,6 +1308,7 @@ export interface NoteRecord {
   updated_at: string;
   is_favourite: boolean;
   is_favorite: boolean;
+  is_pinned?: boolean | null;
   folder: string | null;
   note_type: string;
   transcript: string | null;
@@ -1660,18 +1672,65 @@ export async function deleteHabit(userId: string, habitId: string): Promise<bool
   });
 }
 
+async function recomputeHabitStreaks(
+  client: PoolClient,
+  habitId: string,
+  userId: string
+): Promise<{ currentStreak: number; longestStreak: number }> {
+  const logsRes = await client.query<{ completed_date: string }>(
+    `select to_char(completed_date, 'YYYY-MM-DD') as completed_date
+     from public.habit_logs
+     where habit_id = $1 and user_id = $2
+     order by completed_date desc`,
+    [habitId, userId]
+  );
+  const dates = Array.from(new Set(logsRes.rows.map((r) => r.completed_date).filter(Boolean))).sort().reverse();
+  if (dates.length === 0) return { currentStreak: 0, longestStreak: 0 };
+
+  const toDayNum = (ymd: string) => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+  };
+
+  let longest = 1;
+  let run = 1;
+  for (let i = 1; i < dates.length; i++) {
+    if (toDayNum(dates[i - 1]) - toDayNum(dates[i]) === 1) {
+      run += 1;
+      if (run > longest) longest = run;
+    } else {
+      run = 1;
+    }
+  }
+
+  let current = 1;
+  for (let i = 1; i < dates.length; i++) {
+    if (toDayNum(dates[i - 1]) - toDayNum(dates[i]) === 1) {
+      current += 1;
+    } else {
+      break;
+    }
+  }
+  return { currentStreak: current, longestStreak: longest };
+}
+
 export async function logHabit(
   userId: string,
   habitId: string,
-  completedDate?: string
-): Promise<HabitLogRecord> {
+  completedDate?: string,
+  streakUpdates?: { current_streak?: number; longest_streak?: number }
+): Promise<{ log: HabitLogRecord; habit: HabitRecord }> {
   return withUserDb(userId, async (client) => {
-    const owned = await client.query<{ id: string }>(
-      'select id from public.habits where id = $1 and user_id = $2 limit 1',
+    const owned = await client.query<HabitRecord>(
+      'select * from public.habits where id = $1 and user_id = $2 limit 1',
       [habitId, userId]
     );
     if (!owned.rows[0]) {
       throw new AzureOwnershipError('Habit not found or access denied');
+    }
+
+    if (completedDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(completedDate)) {
+      throw new Error('completed_date must be in YYYY-MM-DD format');
     }
 
     const date = completedDate || new Date().toISOString().slice(0, 10);
@@ -1683,32 +1742,81 @@ export async function logHabit(
        returning *`,
       [id, habitId, userId, date]
     );
-    if (res.rows[0]) return res.rows[0];
 
-    const existing = await client.query<HabitLogRecord>(
-      `select * from public.habit_logs
-       where habit_id = $1 and user_id = $2 and completed_date = $3
-       limit 1`,
-      [habitId, userId, date]
-    );
-    if (!existing.rows[0]) {
-      throw new AzureOwnershipError('Habit log could not be verified');
+    let logRow = res.rows[0];
+    if (!logRow) {
+      const existing = await client.query<HabitLogRecord>(
+        `select * from public.habit_logs
+         where habit_id = $1 and user_id = $2 and completed_date = $3
+         limit 1`,
+        [habitId, userId, date]
+      );
+      if (!existing.rows[0]) {
+        throw new AzureOwnershipError('Habit log could not be verified');
+      }
+      logRow = existing.rows[0];
     }
-    return existing.rows[0];
+
+    let nextStreak = streakUpdates?.current_streak;
+    let nextLongest = streakUpdates?.longest_streak;
+    if (nextStreak === undefined || nextLongest === undefined) {
+      const computed = await recomputeHabitStreaks(client, habitId, userId);
+      if (nextStreak === undefined) nextStreak = computed.currentStreak;
+      if (nextLongest === undefined) {
+        nextLongest = Math.max(owned.rows[0].longest_streak || 0, computed.longestStreak);
+      }
+    }
+
+    const habitRes = await client.query<HabitRecord>(
+      `update public.habits
+       set current_streak = $1,
+           longest_streak = greatest(coalesce(longest_streak, 0), $2),
+           updated_at = now()
+       where id = $3 and user_id = $4
+       returning *`,
+      [nextStreak, nextLongest, habitId, userId]
+    );
+
+    return { log: logRow, habit: habitRes.rows[0] || owned.rows[0] };
   });
 }
 
 export async function deleteHabitLog(
   userId: string,
   habitId: string,
-  completedDate: string
-): Promise<boolean> {
+  completedDate: string,
+  streakUpdates?: { current_streak?: number; longest_streak?: number }
+): Promise<{ deleted: boolean; habit: HabitRecord | null }> {
   return withUserDb(userId, async (client) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(completedDate)) {
+      throw new Error('completed_date must be in YYYY-MM-DD format');
+    }
+
     const res = await client.query(
       `delete from public.habit_logs where habit_id = $1 and user_id = $2 and completed_date = $3`,
       [habitId, userId, completedDate]
     );
-    return (res.rowCount ?? 0) > 0;
+    const deleted = (res.rowCount ?? 0) > 0;
+
+    let nextStreak = streakUpdates?.current_streak;
+    let nextLongest = streakUpdates?.longest_streak;
+    if (nextStreak === undefined || nextLongest === undefined) {
+      const computed = await recomputeHabitStreaks(client, habitId, userId);
+      if (nextStreak === undefined) nextStreak = computed.currentStreak;
+      if (nextLongest === undefined) nextLongest = computed.longestStreak;
+    }
+
+    const habitRes = await client.query<HabitRecord>(
+      `update public.habits
+       set current_streak = $1,
+           longest_streak = $2,
+           updated_at = now()
+       where id = $3 and user_id = $4
+       returning *`,
+      [nextStreak, nextLongest, habitId, userId]
+    );
+
+    return { deleted, habit: habitRes.rows[0] || null };
   });
 }
 
@@ -1742,14 +1850,100 @@ export async function getHabitLogsByUser(
 export async function getHabitGroupsByUser(userId: string): Promise<any[]> {
   return withUserDb(userId, async (client) => {
     const res = await client.query(
-      `select g.*, gm.habit_id, gm.joined_at, gm.current_streak as member_streak
+      `select g.*, gm.habit_id, gm.joined_at, coalesce(h.current_streak, 0) as member_streak
        from public.habit_groups g
        join public.habit_group_members gm on g.id = gm.group_id
+       left join public.habits h on gm.habit_id = h.id
        where gm.user_id = $1
        order by g.created_at desc`,
       [userId]
     );
     return res.rows;
+  });
+}
+
+export async function getHabitGroupLeaderboard(userId: string): Promise<{
+  in_group: boolean;
+  group_id?: string;
+  invite_code?: string;
+  members: Array<{
+    user_id: string;
+    full_name: string | null;
+    email: string | null;
+    habit_id: string | null;
+    habit_name: string | null;
+    current_streak: number;
+    frequency: string | null;
+    custom_days: number[] | null;
+    completed_dates: string[];
+  }>;
+}> {
+  return withUserDb(userId, async (client) => {
+    const myMembership = await client.query<{ group_id: string; invite_code: string | null }>(
+      `select gm.group_id, g.invite_code
+       from public.habit_group_members gm
+       join public.habit_groups g on g.id = gm.group_id
+       where gm.user_id = $1
+       limit 1`,
+      [userId]
+    );
+    if (!myMembership.rows[0]) {
+      return { in_group: false, members: [] };
+    }
+
+    const { group_id: groupId, invite_code: inviteCode } = myMembership.rows[0];
+    const membersRes = await client.query<{
+      user_id: string;
+      full_name: string | null;
+      email: string | null;
+      habit_id: string | null;
+      habit_name: string | null;
+      current_streak: number | null;
+      frequency: string | null;
+      custom_days: number[] | null;
+    }>(
+      `select gm.user_id, u.full_name, u.email, gm.habit_id,
+              h.name as habit_name, h.current_streak, h.frequency, h.custom_days
+       from public.habit_group_members gm
+       left join public.users u on u.id = gm.user_id
+       left join public.habits h on h.id = gm.habit_id
+       where gm.group_id = $1
+       order by gm.joined_at asc`,
+      [groupId]
+    );
+
+    const habitIds = membersRes.rows.map((m) => m.habit_id).filter((id): id is string => Boolean(id));
+    const logsByHabit = new Map<string, string[]>();
+    if (habitIds.length > 0) {
+      const logsRes = await client.query<{ habit_id: string; completed_date: string }>(
+        `select habit_id, to_char(completed_date, 'YYYY-MM-DD') as completed_date
+         from public.habit_logs
+         where habit_id = any($1::uuid[])`,
+        [habitIds]
+      );
+      for (const row of logsRes.rows) {
+        const list = logsByHabit.get(row.habit_id) || [];
+        if (row.completed_date) list.push(row.completed_date);
+        logsByHabit.set(row.habit_id, list);
+      }
+    }
+
+    return {
+      in_group: true,
+      group_id: groupId,
+      invite_code: inviteCode || undefined,
+      members: membersRes.rows.map((m) => ({
+        user_id: m.user_id,
+        full_name: m.full_name,
+        email: m.email,
+        habit_id: m.habit_id,
+        habit_name: m.habit_name,
+        current_streak: m.current_streak ?? 0,
+        frequency: m.frequency,
+        custom_days: m.custom_days,
+        completed_dates: m.habit_id ? logsByHabit.get(m.habit_id) || [] : [],
+      })),
+    };
   });
 }
 
@@ -1786,9 +1980,28 @@ export async function getHabitGroupById(groupId: string, requestingUserId: strin
 export async function createHabitGroup(
   userId: string,
   name: string,
-  maxMembers = 5
+  maxMembers = 5,
+  habitId?: string
 ): Promise<HabitGroupRecord> {
   return withUserDb(userId, async (client) => {
+    const existingMember = await client.query<{ group_id: string }>(
+      `select group_id from public.habit_group_members where user_id = $1 limit 1`,
+      [userId]
+    );
+    if (existingMember.rows[0]?.group_id) {
+      if (habitId) {
+        await client.query(
+          `update public.habit_group_members set habit_id = $1 where user_id = $2`,
+          [habitId, userId]
+        );
+      }
+      const existingGroup = await client.query<HabitGroupRecord>(
+        `select * from public.habit_groups where id = $1 limit 1`,
+        [existingMember.rows[0].group_id]
+      );
+      if (existingGroup.rows[0]) return existingGroup.rows[0];
+    }
+
     const id = crypto.randomUUID();
     const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
     const res = await client.query<HabitGroupRecord>(
@@ -1798,9 +2011,13 @@ export async function createHabitGroup(
       [id, name, inviteCode, userId, maxMembers]
     );
     await client.query(
-      `insert into public.habit_group_members (id, group_id, user_id, joined_at)
-       values ($1, $2, $3, now())`,
-      [crypto.randomUUID(), id, userId]
+      `insert into public.habit_group_members (id, group_id, user_id, habit_id, joined_at)
+       values ($1, $2, $3, $4, now())
+       on conflict (user_id) do update
+         set group_id = excluded.group_id,
+             habit_id = coalesce(excluded.habit_id, habit_group_members.habit_id),
+             joined_at = now()`,
+      [crypto.randomUUID(), id, userId, habitId ?? null]
     );
     return res.rows[0];
   });
@@ -1828,7 +2045,13 @@ export async function joinHabitGroup(
     const res = await client.query<HabitGroupMemberRecord>(
       `insert into public.habit_group_members (id, group_id, user_id, habit_id, joined_at)
        values ($1, $2, $3, $4, now())
-       on conflict (group_id, user_id) do update set habit_id = coalesce(excluded.habit_id, habit_group_members.habit_id)
+       on conflict (user_id) do update set
+         group_id = excluded.group_id,
+         habit_id = coalesce(excluded.habit_id, habit_group_members.habit_id),
+         joined_at = case
+           when habit_group_members.group_id = excluded.group_id then habit_group_members.joined_at
+           else now()
+         end
        returning *`,
       [memberId, group.id, userId, habitId ?? null]
     );
@@ -1836,12 +2059,17 @@ export async function joinHabitGroup(
   });
 }
 
-export async function leaveHabitGroup(userId: string, groupId: string): Promise<boolean> {
+export async function leaveHabitGroup(userId: string, groupId?: string): Promise<boolean> {
   return withUserDb(userId, async (client) => {
-    const res = await client.query(
-      `delete from public.habit_group_members where group_id = $1 and user_id = $2`,
-      [groupId, userId]
-    );
+    const res = groupId
+      ? await client.query(
+          `delete from public.habit_group_members where group_id = $1 and user_id = $2`,
+          [groupId, userId]
+        )
+      : await client.query(
+          `delete from public.habit_group_members where user_id = $1`,
+          [userId]
+        );
     return (res.rowCount ?? 0) > 0;
   });
 }
@@ -2064,13 +2292,36 @@ export async function getPomodoroSessionsByUser(
 
 export async function insertPomodoroSession(
   userId: string,
-  session: Partial<PomodoroSessionRecord> & { duration_minutes?: number; focus_minutes?: number }
+  session: Partial<PomodoroSessionRecord> & {
+    duration_minutes?: number;
+    duration_seconds?: number;
+    focus_minutes?: number;
+    local_date?: string;
+  }
 ): Promise<PomodoroSessionRecord> {
   return withUserDb(userId, async (client) => {
     const id = session.id || crypto.randomUUID();
-    const focusMins = session.focus_minutes ?? session.duration_minutes ?? 25;
+    const focusMins =
+      session.focus_minutes ??
+      session.duration_minutes ??
+      (session.duration_seconds !== undefined ? Math.round(Number(session.duration_seconds) / 60) : 25);
     const startedAt = session.started_at || new Date().toISOString();
     const completedAt = session.completed_at || new Date().toISOString();
+
+    let validTaskId: string | null = session.task_id ?? null;
+    if (validTaskId) {
+      try {
+        const taskCheck = await client.query<{ id: string }>(
+          'select id from public.tasks where id = $1 and user_id = $2 limit 1',
+          [validTaskId, userId]
+        );
+        if (!taskCheck.rows[0]) {
+          validTaskId = null;
+        }
+      } catch {
+        validTaskId = null;
+      }
+    }
 
     const res = await client.query<PomodoroSessionRecord>(
       `insert into public.pomodoro_sessions (
@@ -2094,7 +2345,7 @@ export async function insertPomodoroSession(
       [
         id,
         userId,
-        session.task_id ?? null,
+        validTaskId,
         focusMins,
         session.break_minutes ?? 5,
         session.sets_planned ?? 4,
@@ -2108,6 +2359,25 @@ export async function insertPomodoroSession(
     if (!res.rows[0]) {
       throw new AzureOwnershipError('Session not found or access denied');
     }
+
+    if (session.was_completed !== false && focusMins > 0) {
+      const activityDate =
+        session.local_date && /^\d{4}-\d{2}-\d{2}$/.test(session.local_date)
+          ? session.local_date
+          : String(completedAt).slice(0, 10);
+      await client.query(
+        `insert into public.daily_focus_activity (
+          id, user_id, date, focus_time_minutes, break_time_minutes, created_at, updated_at
+        ) values (
+          gen_random_uuid(), $1, $2, $3, 0, now(), now()
+        )
+        on conflict (user_id, date) do update set
+          focus_time_minutes = coalesce(public.daily_focus_activity.focus_time_minutes, 0) + excluded.focus_time_minutes,
+          updated_at = now()`,
+        [userId, activityDate, focusMins]
+      );
+    }
+
     return res.rows[0];
   });
 }
@@ -2239,15 +2509,16 @@ export async function upsertNote(
   return withUserDb(userId, async (client) => {
     const id = note.id || crypto.randomUUID();
     const fav = note.is_favourite ?? note.is_favorite ?? false;
+    const pinned = note.is_pinned ?? false;
     const res = await client.query<NoteRecord>(
       `insert into public.notes (
         id, user_id, title, content, content_text, tags, is_deleted,
-        created_at, updated_at, is_favourite, is_favorite, folder,
+        created_at, updated_at, is_favourite, is_favorite, is_pinned, folder,
         note_type, transcript, duration_seconds, source, type, audio_url
       ) values (
         $1, $2, $3, $4, $5, $6, coalesce($7, false),
-        coalesce($8, now()), now(), $9, $9, $10,
-        coalesce($11, 'text'), $12, coalesce($13, 0), coalesce($14, 'web'), coalesce($15, 'note'), $16
+        coalesce($8, now()), now(), $9, $9, $10, $11,
+        coalesce($12, 'text'), $13, coalesce($14, 0), coalesce($15, 'web'), coalesce($16, 'note'), $17
       )
       on conflict (id) do update set
         title = excluded.title,
@@ -2258,6 +2529,7 @@ export async function upsertNote(
         updated_at = now(),
         is_favourite = excluded.is_favourite,
         is_favorite = excluded.is_favorite,
+        is_pinned = excluded.is_pinned,
         folder = excluded.folder,
         note_type = excluded.note_type,
         transcript = excluded.transcript,
@@ -2277,6 +2549,7 @@ export async function upsertNote(
         note.is_deleted ?? false,
         note.created_at ?? null,
         fav,
+        pinned,
         note.folder ?? null,
         note.note_type ?? 'text',
         note.transcript ?? null,
@@ -2406,16 +2679,22 @@ export async function awardUserXp(
     const updateRes = await client.query<UserProfileRecord>(
       `update public.users
        set total_xp = coalesce(total_xp, 0) + $1,
-           current_level = greatest(1, floor((coalesce(total_xp, 0) + $1) / 500) + 1),
            updated_at = now()
        where id = $2
-       returning total_xp, current_level`,
+       returning total_xp`,
       [amount, userId]
     );
 
+    const newTotalXp = Number(updateRes.rows[0]?.total_xp ?? 0);
+    const newLevel = getLevelFromXp(newTotalXp).level;
+    await client.query(
+      `update public.users set current_level = $1 where id = $2`,
+      [newLevel, userId]
+    );
+
     return {
-      total_xp: updateRes.rows[0]?.total_xp ?? 0,
-      current_level: updateRes.rows[0]?.current_level ?? 1,
+      total_xp: newTotalXp,
+      current_level: newLevel,
     };
   });
 }

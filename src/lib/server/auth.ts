@@ -42,10 +42,13 @@ export function originAllowed(req: NextRequest): boolean {
 export function corsHeaders(req: NextRequest): Record<string, string> {
   const origin = req.headers.get('origin');
   const allowed = originAllowed(req);
-  return {
-    'Access-Control-Allow-Origin': allowed && origin ? origin : '*',
+  const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
   };
+  if (allowed && origin) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
 }
 

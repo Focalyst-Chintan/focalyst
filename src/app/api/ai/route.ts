@@ -189,49 +189,18 @@ If the user asks to plan their day, first ask them for their goals and available
                         sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
                         const sevenDaysStr = localDateStr(sevenDaysAgo)
 
-                        let focusData: any[] = []
-                        try {
-                            const azureFocus = await getDailyFocusActivity(user.id, sevenDaysStr)
-                            focusData = azureFocus.map((f) => ({
-                                date: f.date,
-                                focus_time_minutes: f.focus_time_minutes,
-                                break_time_minutes: f.break_time_minutes,
-                            }))
-                        } catch {
-                            const { data } = await supabase
-                                .from('daily_focus_activity')
-                                .select('date, focus_time_minutes, break_time_minutes')
-                                .eq('user_id', user.id)
-                                .gte('date', sevenDaysStr)
-                            focusData = data || []
-                        }
+                        const azureFocus = await getDailyFocusActivity(user.id, sevenDaysStr)
+                        const focusData = azureFocus.map((f) => ({
+                            date: f.date,
+                            focus_time_minutes: f.focus_time_minutes,
+                            break_time_minutes: f.break_time_minutes,
+                        }))
 
-                        // Fetch active habit streaks (Azure DB primary, Supabase fallback)
-                        let habits: any[] = []
-                        try {
-                            const azHabits = await getHabitsByUser(user.id, true)
-                            habits = azHabits.map((h) => ({ name: h.name, current_streak: h.current_streak }))
-                        } catch {
-                            const { data: sbHabits } = await supabase
-                                .from('habits')
-                                .select('name, current_streak')
-                                .eq('user_id', user.id)
-                                .eq('is_active', true)
-                            habits = sbHabits || []
-                        }
+                        const azHabits = await getHabitsByUser(user.id, true)
+                        const habits = azHabits.map((h) => ({ name: h.name, current_streak: h.current_streak }))
 
-                        // Fetch task completion percentage (Azure DB primary, Supabase fallback)
-                        let tasks: any[] = []
-                        try {
-                            const azTasks = await getTasksByUser(user.id)
-                            tasks = azTasks.map((t) => ({ is_completed: t.is_completed }))
-                        } catch {
-                            const { data: sbTasks } = await supabase
-                                .from('tasks')
-                                .select('is_completed')
-                                .eq('user_id', user.id)
-                            tasks = sbTasks || []
-                        }
+                        const azTasks = await getTasksByUser(user.id)
+                        const tasks = azTasks.map((t) => ({ is_completed: t.is_completed }))
 
                         const totalTasks = tasks?.length || 0
                         const completedTasks = tasks?.filter((t: any) => t.is_completed).length || 0
@@ -268,17 +237,8 @@ If the user asks to plan their day, first ask them for their goals and available
                             })
                         }
                     } catch (err: any) {
-                        // Fallback to Supabase
-                        const tasksToInsert = args.tasks.map((t) => ({
-                            id: crypto.randomUUID(),
-                            user_id: user.id,
-                            title: t.task_name,
-                            due_date: localDateStr(),
-                            priority: 'medium'
-                        }))
-                        const { error: insertError } = await supabase.from('tasks').upsert(tasksToInsert, { onConflict: 'id' })
-                        insertSuccess = !insertError
-                        insertErrMsg = insertError?.message
+                        insertSuccess = false
+                        insertErrMsg = err?.message || 'Failed to create tasks'
                     }
 
                     toolResults.push({
@@ -291,18 +251,8 @@ If the user asks to plan their day, first ask them for their goals and available
                 if (call.name === 'create_new_habit') {
                     const args = call.args as { habit_name: string }
                     if (isFree) {
-                        let activeCount = 0
-                        try {
-                            const azHabits = await getHabitsByUser(user.id, true)
-                            activeCount = azHabits.length
-                        } catch {
-                            const { count } = await supabase
-                                .from('habits')
-                                .select('id', { count: 'exact', head: true })
-                                .eq('user_id', user.id)
-                                .eq('is_active', true)
-                            activeCount = count || 0
-                        }
+                        const azHabits = await getHabitsByUser(user.id, true)
+                        const activeCount = azHabits.length
 
                         if (activeCount >= FREE_TIER_LIMITS.habits) {
                             toolResults.push({
@@ -322,15 +272,8 @@ If the user asks to plan their day, first ask them for their goals and available
                             is_active: true,
                         })
                     } catch (err: any) {
-                        const { error: habitError } = await supabase.from('habits').insert({
-                            user_id: user.id,
-                            name: args.habit_name,
-                            frequency: 'daily',
-                            is_active: true,
-                            current_streak: 0
-                        })
-                        habitSuccess = !habitError
-                        habitErrMsg = habitError?.message
+                        habitSuccess = false
+                        habitErrMsg = err?.message || 'Failed to create habit'
                     }
 
                     toolResults.push({

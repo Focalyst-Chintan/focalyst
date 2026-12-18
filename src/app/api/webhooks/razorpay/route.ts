@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { createAdminClient } from '@/lib/supabase-admin'
+import { syncUserBillingToAzure } from '@/lib/server/azure-db'
 
 // Map Razorpay plan_id env vars to plan types
 function getPlanType(planId: string): 'pro_monthly' | 'pro_yearly' | null {
@@ -66,24 +67,32 @@ export async function POST(request: NextRequest) {
                 expiresAt.setFullYear(expiresAt.getFullYear() + 1)
             }
 
-            // Upsert subscription record
-            await supabase.from('subscriptions').insert({
-                user_id: userId,
-                plan: planType,
-                status: 'active',
-                provider: 'razorpay',
-                razorpay_signature: signature,
-                amount_paise: planType === 'pro_monthly' ? 9900 : 99900,
-                currency: 'INR',
-                started_at: now.toISOString(),
-                expires_at: expiresAt.toISOString(),
-            })
-
-            // Update user plan
-            await supabase.from('users').update({
+            await syncUserBillingToAzure(userId, {
                 plan: planType,
                 plan_expires_at: expiresAt.toISOString(),
-            }).eq('id', userId)
+                billing_provider: 'razorpay',
+            })
+
+            try {
+                await supabase.from('subscriptions').insert({
+                    user_id: userId,
+                    plan: planType,
+                    status: 'active',
+                    provider: 'razorpay',
+                    razorpay_signature: signature,
+                    amount_paise: planType === 'pro_monthly' ? 9900 : 99900,
+                    currency: 'INR',
+                    started_at: now.toISOString(),
+                    expires_at: expiresAt.toISOString(),
+                })
+
+                await supabase.from('users').update({
+                    plan: planType,
+                    plan_expires_at: expiresAt.toISOString(),
+                }).eq('id', userId)
+            } catch (sbErr) {
+                console.warn('[razorpay-webhook] Legacy Supabase mirror warning:', sbErr)
+            }
 
             return NextResponse.json({ status: 'ok' })
         }
@@ -104,24 +113,32 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: 'Invalid data' }, { status: 400 })
             }
 
-            // Insert subscription record
-            await supabase.from('subscriptions').insert({
-                user_id: userId,
-                plan: 'lifetime',
-                status: 'active',
-                provider: 'razorpay',
-                razorpay_signature: payment?.id || signature,
-                amount_paise: order.amount,
-                currency: 'INR',
-                started_at: new Date().toISOString(),
-                expires_at: null,
-            })
-
-            // Update user plan
-            await supabase.from('users').update({
+            await syncUserBillingToAzure(userId, {
                 plan: 'lifetime',
                 plan_expires_at: null,
-            }).eq('id', userId)
+                billing_provider: 'razorpay',
+            })
+
+            try {
+                await supabase.from('subscriptions').insert({
+                    user_id: userId,
+                    plan: 'lifetime',
+                    status: 'active',
+                    provider: 'razorpay',
+                    razorpay_signature: payment?.id || signature,
+                    amount_paise: order.amount,
+                    currency: 'INR',
+                    started_at: new Date().toISOString(),
+                    expires_at: null,
+                })
+
+                await supabase.from('users').update({
+                    plan: 'lifetime',
+                    plan_expires_at: null,
+                }).eq('id', userId)
+            } catch (sbErr) {
+                console.warn('[razorpay-webhook] Legacy Supabase mirror warning:', sbErr)
+            }
 
             return NextResponse.json({ status: 'ok' })
         }

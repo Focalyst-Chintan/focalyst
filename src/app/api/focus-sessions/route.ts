@@ -54,6 +54,34 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const rawFocus = body?.focus_minutes ?? body?.duration_minutes;
+    if (rawFocus !== undefined) {
+      const fm = Number(rawFocus);
+      if (!Number.isFinite(fm) || fm < 0 || fm > 1440) {
+        return NextResponse.json({ error: 'focus_minutes must be between 0 and 1440' }, { status: 400, headers: cors });
+      }
+    }
+    if (body?.duration_seconds !== undefined) {
+      const ds = Number(body.duration_seconds);
+      if (!Number.isFinite(ds) || ds < 0 || ds > 86400) {
+        return NextResponse.json({ error: 'duration_seconds must be between 0 and 86400' }, { status: 400, headers: cors });
+      }
+    }
+    if (body?.break_minutes !== undefined) {
+      const bm = Number(body.break_minutes);
+      if (!Number.isFinite(bm) || bm < 0 || bm > 480) {
+        return NextResponse.json({ error: 'break_minutes must be between 0 and 480' }, { status: 400, headers: cors });
+      }
+    }
+    for (const key of ['sets_planned', 'sets_completed'] as const) {
+      if (body?.[key] !== undefined) {
+        const v = Number(body[key]);
+        if (!Number.isFinite(v) || v < 0 || v > 100) {
+          return NextResponse.json({ error: `${key} must be between 0 and 100` }, { status: 400, headers: cors });
+        }
+      }
+    }
+
     const session = await insertPomodoroSession(auth.user.id, body);
     return NextResponse.json({ session }, { status: 201, headers: cors });
   } catch (err: any) {

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, Suspense, useCallback } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { useAuth } from '@/context/AuthContext'
 import { localDateStr } from '@/lib/utils/date'
 import { Maximize2, Minimize2, Pause, Play, Square, ArrowLeft } from 'lucide-react'
@@ -165,73 +166,29 @@ function TimerContent() {
 
 
 
-    // Resilient incremental save to Supabase
+    // Resilient incremental save to Azure PostgreSQL
     const recordFocusActivityToSupabase = useCallback(async (focusMinsToAdd: number, breakMinsToAdd: number) => {
         if (!user || (focusMinsToAdd <= 0 && breakMinsToAdd <= 0)) return
         const dateStr = localDateStr()
 
         try {
-            // 1. Try RPC first
-            try {
-                await supabase.rpc('increment_daily_focus', {
-                    p_focus_minutes: focusMinsToAdd,
-                    p_break_minutes: breakMinsToAdd,
-                    p_date: dateStr,
-                })
-            } catch {
-                // Ignore RPC missing error and proceed to table upsert
-            }
+            const clampedFocus = Math.max(0, Math.min(1440, Math.round(focusMinsToAdd)))
+            const clampedBreak = Math.max(0, Math.min(480, Math.round(breakMinsToAdd)))
+            await apiFetch('/api/focus-sessions', {
+                method: 'POST',
+                body: JSON.stringify({
+                    focus_minutes: clampedFocus,
+                    break_minutes: clampedBreak,
+                    sets_planned: Math.max(0, Math.min(100, Math.round(totalSets))),
+                    sets_completed: Math.max(0, Math.min(100, Math.round(currentSet))),
+                    started_at: new Date(Date.now() - (clampedFocus + clampedBreak) * 60000).toISOString(),
+                    completed_at: new Date().toISOString(),
+                    was_completed: clampedFocus > 0,
+                    local_date: dateStr,
+                }),
+            })
 
-            // 2. Query and upsert daily_focus_activity
-            const { data: existingData } = await supabase
-                .from('daily_focus_activity')
-                .select('focus_time_minutes, focus_minutes, break_time_minutes, break_minutes')
-                .eq('user_id', user.id)
-                .eq('date', dateStr)
-                .maybeSingle()
-
-            const existingFocus = existingData?.focus_time_minutes ?? existingData?.focus_minutes ?? 0
-            const existingBreak = existingData?.break_time_minutes ?? existingData?.break_minutes ?? 0
-
-            await supabase
-                .from('daily_focus_activity')
-                .upsert({
-                    user_id: user.id,
-                    date: dateStr,
-                    focus_time_minutes: existingFocus + focusMinsToAdd,
-                    break_time_minutes: existingBreak + breakMinsToAdd,
-                }, { onConflict: 'user_id,date' })
-
-            // 3. Increment users total_focus_minutes if column exists
-            try {
-                const { data: uData } = await supabase
-                    .from('users')
-                    .select('total_focus_minutes')
-                    .eq('id', user.id)
-                    .single()
-
-                if (uData && typeof uData.total_focus_minutes === 'number') {
-                    await supabase
-                        .from('users')
-                        .update({ total_focus_minutes: uData.total_focus_minutes + focusMinsToAdd })
-                        .eq('id', user.id)
-                }
-            } catch {}
-
-            // 4. Log session in pomodoro_sessions
-            try {
-                await supabase.from('pomodoro_sessions').insert([{
-                    user_id: user.id,
-                    focus_minutes: focusMinsToAdd,
-                    break_minutes: breakMinsToAdd,
-                    sets_planned: totalSets,
-                    sets_completed: currentSet,
-                    started_at: new Date(Date.now() - (focusMinsToAdd + breakMinsToAdd) * 60000).toISOString(),
-                    was_completed: focusMinsToAdd > 0,
-                }])
-            } catch {}
-
-            // 5. Notify Insights and other views
+            // Notify Insights and other views
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('focalyst:focus-updated'))
             }

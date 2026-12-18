@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { useAuth } from '@/context/AuthContext'
 import { useCheckout } from '@/hooks/useCheckout'
 import { startCheckout, openBillingPortal, isNativeApp } from '@/lib/billing/checkout'
@@ -73,16 +74,9 @@ export default function Paywall({ isOnboarding = false, onSkipRoute }: PaywallPr
     const handleSkipOrBack = async () => {
         if (isOnboarding && skipRoute) {
             try {
-                const supabase = createClient()
-                const { data: { user } } = await supabase.auth.getUser()
-                if (user) {
-                    await supabase.from('users').update({
-                        plan: 'free',
-                        updated_at: new Date().toISOString()
-                    }).eq('id', user.id)
-                }
+                await apiFetch('/api/billing/sync-me', { method: 'POST' })
             } catch (err) {
-                console.error('Failed to set free plan:', err)
+                console.error('Failed to sync plan:', err)
             }
             router.push(skipRoute)
         } else {

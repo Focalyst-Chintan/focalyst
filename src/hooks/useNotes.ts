@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { Note } from '@/types'
 import { FREE_TIER_LIMITS } from '@/lib/featureGates'
 import { useData } from '@/lib/data/useData'
@@ -14,27 +15,7 @@ export function useNotes(userId: string | undefined) {
 
     const notesFetcher = useCallback(async (): Promise<Note[]> => {
         if (!userId) return []
-        let { data, error: fetchError } = await supabase
-            .from('notes')
-            .select('id, user_id, title, content, is_favourite, is_pinned, folder, note_type, transcript, audio_url, duration_seconds, created_at, updated_at')
-            .eq('user_id', userId)
-            .order('created_at', { ascending: false })
-            .limit(100)
-
-        // If error is due to optional columns (like is_pinned), retry with core columns
-        if (fetchError && fetchError.message?.toLowerCase().includes('column')) {
-            const fallbackQuery = supabase
-                .from('notes')
-                .select('id, user_id, title, content, is_favourite, folder, note_type, transcript, created_at, updated_at')
-                .eq('user_id', userId)
-                .order('created_at', { ascending: false })
-                .limit(100)
-            const res = await fallbackQuery
-            data = res.data
-            fetchError = res.error
-        }
-
-        if (fetchError) throw fetchError
+        const { notes: data } = await apiFetch<{ notes: Note[] }>('/api/notes?limit=100')
 
         const sortPinned = (list: Note[]) => {
             return [...list].sort((a, b) => {
@@ -366,8 +347,10 @@ export function useNotes(userId: string | undefined) {
                 await mutate<Note[]>(
                     notesKey,
                     async (current = []) => {
-                        const { error } = await supabase.from('notes').update({ is_pinned: nextPinned }).eq('id', id)
-                        if (error) throw error
+                        await apiFetch(`/api/notes/${encodeURIComponent(id)}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ is_pinned: nextPinned }),
+                        })
                         return applyPin(current)
                     },
                     {

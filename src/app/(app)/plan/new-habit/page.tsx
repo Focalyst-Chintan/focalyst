@@ -6,6 +6,7 @@ import { usePlan } from '@/context/PlanContext'
 import { HexColorPicker } from 'react-colorful'
 import { Palette, Check, ChevronLeft } from 'lucide-react'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 
 const DAYS = [
     { label: 'M', index: 1 },
@@ -142,30 +143,10 @@ export default function NewHabitForm() {
                     is_active: true,
                 }
 
-                // Resilient insert: Try full payload first
-                let { error: insertErr } = await supabase.from('habits').insert(fullPayload)
-
-                // Fallback if optional schema columns aren't present
-                if (insertErr && (insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column'))) {
-                    const fallbackPayload = {
-                        user_id: user.id,
-                        name: trimmed,
-                        icon,
-                        color,
-                        frequency: allDays ? 'daily' : 'custom',
-                        custom_days: allDays ? null : selectedDays,
-                        reminder_time: formattedReminder,
-                        current_streak: 0,
-                        longest_streak: 0,
-                        is_active: true,
-                    }
-                    const res = await supabase.from('habits').insert(fallbackPayload)
-                    insertErr = res.error
-                }
-
-                if (insertErr) {
-                    throw insertErr
-                }
+                await apiFetch('/api/habits', {
+                    method: 'POST',
+                    body: JSON.stringify(fullPayload),
+                })
             } else {
                 // Local fallback
                 await addHabit({

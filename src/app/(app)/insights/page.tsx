@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { useAuth } from '@/context/AuthContext'
 import { TasksCompletedCard } from '@/components/insights/TasksCompletedCard'
 import { ClientFocusInsights } from '@/components/insights/ClientFocusInsights'
@@ -102,32 +103,22 @@ export default function InsightsPage() {
         let allDailyTotals: Array<{ day: string; minutes: number }> = []
 
         try {
-            const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
-            const { data: rpcData, error: rpcErr } = await supabase.rpc('focus_daily_totals', {
-                p_from: lastWeekStartStr,
-                p_to: endOfWeekStr,
-                p_tz: tz,
-            })
-            if (!rpcErr && Array.isArray(rpcData)) {
-                allDailyTotals = rpcData.map((r: any) => ({
-                    day: String(r.day).slice(0, 10),
-                    minutes: Number(r.minutes) || 0,
-                }))
-            } else {
-                throw rpcErr || new Error('RPC returned no data')
+            const { sessions } = await apiFetch<{ sessions: Array<{ focus_minutes?: number; started_at?: string; completed_at?: string; was_completed?: boolean }> }>(
+                `/api/focus-sessions?gte=${encodeURIComponent(`${lastWeekStartStr}T00:00:00.000Z`)}`
+            )
+            const byDay = new Map<string, number>()
+            for (const s of sessions || []) {
+                if (s.was_completed === false) continue
+                const ts = s.completed_at || s.started_at
+                if (!ts) continue
+                const day = localDateStr(new Date(ts))
+                if (day >= lastWeekStartStr && day <= endOfWeekStr) {
+                    byDay.set(day, (byDay.get(day) || 0) + (Number(s.focus_minutes) || 0))
+                }
             }
+            allDailyTotals = Array.from(byDay.entries()).map(([day, minutes]) => ({ day, minutes }))
         } catch {
-            // Fallback to daily_focus_activity if RPC is not yet executed
-            const { data: allActivities } = await supabase
-                .from('daily_focus_activity')
-                .select('date, focus_time_minutes, focus_minutes')
-                .eq('user_id', userId)
-                .gte('date', lastWeekStartStr)
-                .lte('date', endOfWeekStr)
-            allDailyTotals = (allActivities || []).map((a: any) => ({
-                day: a.date,
-                minutes: a.focus_time_minutes ?? a.focus_minutes ?? 0,
-            }))
+            allDailyTotals = []
         }
 
         // Calculate focus time within window

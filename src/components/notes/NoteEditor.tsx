@@ -7,6 +7,7 @@ import { generatePdf } from '@/lib/pdf'
 import { Note } from '@/types'
 import { UpgradeModal } from './UpgradeModal'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import DOMPurify from 'isomorphic-dompurify'
 import { useSpeechToText } from '@/hooks/useSpeechToText'
 import {
@@ -130,7 +131,7 @@ export const NoteEditor = ({ initialNote, userId, userPlan }: NoteEditorProps) =
             const isContentEmpty = !content.trim()
 
             if (isTitleEmpty && isContentEmpty) {
-                await supabase.from('notes').delete().eq('id', note.id).eq('user_id', userId)
+                await apiFetch(`/api/notes/${encodeURIComponent(note.id)}`, { method: 'DELETE' })
             } else {
                 await saveToSupabase(dataToSave)
             }
@@ -143,14 +144,20 @@ export const NoteEditor = ({ initialNote, userId, userPlan }: NoteEditorProps) =
     const handleToggleFavourite = async () => {
         const newValue = !note.is_favourite
         setNote(prev => ({ ...prev, is_favourite: newValue }))
-        await supabase.from('notes').update({ is_favourite: newValue }).eq('id', note.id)
+        await apiFetch(`/api/notes/${encodeURIComponent(note.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ is_favourite: newValue }),
+        })
     }
 
     const handleTogglePin = async () => {
         const newValue = !note.is_pinned
         setNote(prev => ({ ...prev, is_pinned: newValue }))
         try {
-            await supabase.from('notes').update({ is_pinned: newValue }).eq('id', note.id)
+            await apiFetch(`/api/notes/${encodeURIComponent(note.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ is_pinned: newValue }),
+            })
         } catch (e) {
             console.error('Failed to toggle pin in editor:', e)
         }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { usePlan, Priority } from '@/context/PlanContext'
 import { ChevronLeft, Check } from 'lucide-react'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 
 const PRIORITY_OPTIONS: { value: Priority; label: string; color: string }[] = [
     { value: 'high', label: 'High', color: 'bg-red-500 text-white' },
@@ -84,38 +85,20 @@ export default function NewTaskForm() {
                     : null
 
                 const taskId = crypto.randomUUID()
-                const fullPayload = {
-                    id: taskId,
-                    user_id: user.id,
-                    title: trimmed,
-                    start_date: startDate || null,
-                    end_date: endDate || null,
-                    start_time: startTime || null,
-                    end_time: endTime || null,
-                    tags: tagList,
-                    priority,
-                    is_completed: false,
-                    reminder_time: reminderTimestamp,
-                }
-
-                let { error: insertErr } = await supabase.from('tasks').upsert(fullPayload, { onConflict: 'id' })
-
-                // Fallback if optional schema columns aren't supported
-                if (insertErr && (insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column'))) {
-                    const fallbackPayload = {
+                await apiFetch('/api/tasks', {
+                    method: 'POST',
+                    body: JSON.stringify({
                         id: taskId,
-                        user_id: user.id,
                         title: trimmed,
+                        due_date: startDate || null,
+                        start_time: startTime || null,
+                        end_time: endTime || null,
                         tags: tagList,
                         priority,
                         is_completed: false,
                         reminder_time: reminderTimestamp,
-                    }
-                    const res = await supabase.from('tasks').upsert(fallbackPayload, { onConflict: 'id' })
-                    insertErr = res.error
-                }
-
-                if (insertErr) throw insertErr
+                    }),
+                })
             } else {
                 // Local fallback
                 addTask({

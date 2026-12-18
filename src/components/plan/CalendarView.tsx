@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { createClient } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api/client'
 import { localDateStr, parseYMDToLocalNoon, addDaysYMD } from '@/lib/utils/date'
 import { useAuth } from '@/context/AuthContext'
 import { useData } from '@/lib/data/useData'
@@ -301,8 +302,10 @@ export default function CalendarView({ onDateSelect }: { onDateSelect?: (date: D
                 await mutate<ReminderItem[]>(
                     key,
                     async (current = []) => {
-                        const { error } = await supabase.from('reminders').update({ is_completed: nextCompleted }).eq('id', rem.id)
-                        if (error) throw error
+                        await apiFetch('/api/reminders', {
+                            method: 'PATCH',
+                            body: JSON.stringify({ id: rem.id, is_completed: nextCompleted }),
+                        })
                         return applyToggle(current)
                     },
                     {
@@ -325,7 +328,10 @@ export default function CalendarView({ onDateSelect }: { onDateSelect?: (date: D
         setReminders(prev => prev.map(r => r.id === rem.id ? { ...r, is_starred: nextStarred } : r))
 
         try {
-            await supabase.from('reminders').update({ is_starred: nextStarred }).eq('id', rem.id)
+            await apiFetch('/api/reminders', {
+                method: 'PATCH',
+                body: JSON.stringify({ id: rem.id, is_starred: nextStarred }),
+            })
         } catch (err) {
             console.error('Failed to toggle star:', err)
         }
@@ -340,7 +346,7 @@ export default function CalendarView({ onDateSelect }: { onDateSelect?: (date: D
         const executeDelete = async () => {
             if (undone) return
             try {
-                await supabase.from('reminders').delete().eq('id', rem.id)
+                await apiFetch(`/api/reminders?id=${encodeURIComponent(rem.id)}`, { method: 'DELETE' })
                 emitDataChanged('reminder')
             } catch (err) {
                 console.error('Failed to delete reminder:', err)

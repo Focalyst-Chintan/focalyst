@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useCreate } from '@/components/desktop/create/CreateProvider';
 import { onDataChanged, emitDataChanged } from '@/lib/events';
 import { createClient } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api/client';
 import dynamic from 'next/dynamic';
 import FolderPocketCard from './FolderPocketCard';
 import { FolderCard } from './FolderCard';
@@ -292,11 +293,15 @@ export default function DesktopNotesView() {
     prevSelected.current = selectedNoteId;
     if (!prev || prev === selectedNoteId || !createdThisSession.current.has(prev)) return;
     setTimeout(async () => {
-      const { data } = await supabase.from('notes').select('title, content').eq('id', prev).maybeSingle();
-      if (data && !String(data.title ?? '').trim() && !noteHasText(data.content)) {
-        await supabase.from('notes').delete().eq('id', prev);
-        createdThisSession.current.delete(prev);
-        emitDataChanged('notes');
+      try {
+        const { note: data } = await apiFetch<{ note: { title?: string; content?: string } }>(`/api/notes/${encodeURIComponent(prev)}`);
+        if (data && !String(data.title ?? '').trim() && !noteHasText(data.content)) {
+          await apiFetch(`/api/notes/${encodeURIComponent(prev)}`, { method: 'DELETE' });
+          createdThisSession.current.delete(prev);
+          emitDataChanged('notes');
+        }
+      } catch {
+        // Ignore if already deleted or missing
       }
     }, 2000);
   }, [selectedNoteId]);

@@ -7,6 +7,7 @@ import { Palette } from 'lucide-react';
 import { Modal } from '@/components/desktop/ui/Modal';
 import { Popover } from '@/components/desktop/ui/Popover';
 import { createClient } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { usePlan, HabitItem } from '@/context/PlanContext';
 import { Skeleton } from '@/components/desktop/ui/Skeleton';
@@ -134,25 +135,10 @@ export function HabitModal({ isOpen, onClose, habitToEdit }: HabitModalProps) {
         };
 
         if (habitToEdit) {
-          let { error: updateErr } = await supabase
-            .from('habits')
-            .update(fullPayload)
-            .eq('id', habitToEdit.id);
-
-          if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.toLowerCase().includes('column'))) {
-            // Core fallback
-            const fallback = {
-              name: trimmed,
-              icon,
-              color,
-              frequency: allDays ? 'daily' : 'custom',
-              custom_days: allDays ? null : selectedDays,
-              reminder_time: formattedReminderTime,
-            };
-            const res = await supabase.from('habits').update(fallback).eq('id', habitToEdit.id);
-            updateErr = res.error;
-          }
-          if (updateErr) throw updateErr;
+          await apiFetch('/api/habits', {
+            method: 'PATCH',
+            body: JSON.stringify({ id: habitToEdit.id, ...fullPayload }),
+          });
 
           updateHabit(habitToEdit.id, {
             name: trimmed,
@@ -166,38 +152,15 @@ export function HabitModal({ isOpen, onClose, habitToEdit }: HabitModalProps) {
             end_date: endDate,
           });
         } else {
-          // Insert
-          const insertPayload = {
-            ...fullPayload,
-            current_streak: 0,
-            longest_streak: 0,
-            is_active: true,
-          };
-
-          let { data: newRow, error: insertErr } = await supabase
-            .from('habits')
-            .insert([insertPayload])
-            .select()
-            .single();
-
-          if (insertErr && (insertErr.code === 'PGRST204' || insertErr.message?.toLowerCase().includes('column'))) {
-            const fallback = {
-              user_id: user.id,
-              name: trimmed,
-              icon,
-              color,
-              frequency: allDays ? 'daily' : 'custom',
-              custom_days: allDays ? null : selectedDays,
-              reminder_time: formattedReminderTime,
+          await apiFetch('/api/habits', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...fullPayload,
               current_streak: 0,
               longest_streak: 0,
               is_active: true,
-            };
-            const res = await supabase.from('habits').insert([fallback]).select().single();
-            insertErr = res.error;
-            newRow = res.data;
-          }
-          if (insertErr) throw insertErr;
+            }),
+          });
         }
       } else {
         // Local fallback
