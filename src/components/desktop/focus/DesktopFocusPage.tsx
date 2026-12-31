@@ -17,6 +17,11 @@ import {
   Check,
   Settings2,
 } from 'lucide-react';
+import {
+  unlockFocusChimeAudio,
+  playFocusCompleteChime,
+  playBreakCompleteChime,
+} from '@/lib/focus/focusChime';
 import { createClient } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
@@ -422,6 +427,7 @@ export function DesktopFocusPage() {
     saveCurrentFocusBlock();
 
     if (phase === 'focus') {
+      playFocusCompleteChime();
       if (currentSet < totalSets) {
         setPhase('short_break');
         setPausedTimeLeft(shortBreakMins * 60);
@@ -430,6 +436,7 @@ export function DesktopFocusPage() {
         setPausedTimeLeft(longBreakMins * 60);
       }
     } else {
+      playBreakCompleteChime();
       if (phase === 'long_break') {
         setCurrentSet(1);
       } else {
@@ -469,6 +476,7 @@ export function DesktopFocusPage() {
   // Start / Pause
   const toggleStartPause = () => {
     if (!isActive) {
+      unlockFocusChimeAudio();
       const now = Date.now();
       const currentDuration = pausedTimeLeft > 0 ? pausedTimeLeft : currentPhaseTotalSeconds;
       setEndsAt(now + currentDuration * 1000);
@@ -516,6 +524,7 @@ export function DesktopFocusPage() {
         setPausedTimeLeft(longBreakMins * 60);
       }
     } else {
+      playBreakCompleteChime();
       if (phase === 'long_break') {
         setCurrentSet(1);
       } else {

@@ -15,8 +15,12 @@ import {
   DeviceEventEmitter,
   AppState,
 } from 'react-native';
-import { supabase } from '../../src/utils/supabase';
+import { useFocusEffect } from 'expo-router';
 import { apiFetch } from '../../src/services/apiClient';
+import {
+  enqueueApiMutationForRetry,
+  isRetryableMutationError,
+} from '../../src/services/outageResilienceService';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { awardXP } from '../../src/utils/xpService';
@@ -130,7 +134,12 @@ export default function HabitList({
   const cachedHabits = userId ? (queryCache.getSync<any[]>(`user:${userId}:habits_v2`) || []) : [];
   const [habits, setHabits] = useState<any[]>(cachedHabits);
   const habitsRef = useRef<any[]>(cachedHabits);
+  const hasLoadedHabitsRef = useRef<boolean>(cachedHabits.length > 0);
   const togglingIdsRef = useRef<Set<string>>(new Set());
+  const isFetchingHabitsRef = useRef<boolean>(false);
+  const lastHabitsFetchAtRef = useRef<number>(0);
+  const fetchVersionRef = useRef<number>(0);
+  const habitMutationSeqRef = useRef<Record<string, number>>({});
   const lastLoadedDateRef = useRef<string>(getTodayStr());
 
   useEffect(() => {
@@ -139,7 +148,17 @@ export default function HabitList({
 
   // Sync selected habit streak, heatmap & stats to Home Screen Widgets
   useEffect(() => {
-    if (!habits || habits.length === 0) return;
+    if (!hasLoadedHabitsRef.current) return;
+    if (!habits || habits.length === 0) {
+      void syncAllWidgetsFromApp({
+        habitName: '',
+        streakDays: 0,
+        totalDays: 0,
+        gridLevels: Array(35).fill(0),
+        habits: [],
+      });
+      return;
+    }
     (async () => {
       let savedId: string | null = null;
       try { savedId = await AsyncStorage.getItem(SELECTED_WIDGET_HABIT_KEY); } catch {}
@@ -219,48 +238,34 @@ export default function HabitList({
             today
           );
 
-          // Persist to Supabase in background (idempotent upsert/delete for targetDate)
+          // Persist to Azure PostgreSQL in background (atomic log + streak update)
           dbTasks.push(
             (async () => {
+              const postBody = {
+                habit_id: h.id,
+                completed_date: targetDate,
+                current_streak: nextStreak,
+                longest_streak: nextBestStreak,
+              };
+              const deletePath = `/api/habits/log?habit_id=${encodeURIComponent(h.id)}&completed_date=${encodeURIComponent(targetDate)}&current_streak=${nextStreak}&longest_streak=${nextBestStreak}`;
               try {
                 if (desiredStatus) {
-                  const { error: upsertError } = await supabase
-                    .from('habit_logs')
-                    .upsert(
-                      [{ habit_id: h.id, user_id: userId, completed_date: targetDate }],
-                      { onConflict: 'habit_id,completed_date', ignoreDuplicates: true }
-                    );
-                  if (upsertError) {
-                    if (upsertError.code === '42P10') {
-                      const { data: existingLog } = await supabase
-                        .from('habit_logs')
-                        .select('id')
-                        .eq('habit_id', h.id)
-                        .eq('completed_date', targetDate)
-                        .limit(1);
-                      if (!existingLog || existingLog.length === 0) {
-                        const { error: insertError } = await supabase
-                          .from('habit_logs')
-                          .insert([{ habit_id: h.id, user_id: userId, completed_date: targetDate }]);
-                        if (insertError && insertError.code !== '23505') throw insertError;
-                      }
-                    } else if (upsertError.code !== '23505') {
-                      throw upsertError;
-                    }
-                  }
+                  await apiFetch('/api/habits/log', {
+                    method: 'POST',
+                    body: JSON.stringify(postBody),
+                  });
                 } else {
-                  await supabase
-                    .from('habit_logs')
-                    .delete()
-                    .eq('habit_id', h.id)
-                    .eq('completed_date', targetDate);
+                  await apiFetch(deletePath, { method: 'DELETE' });
                 }
-                await supabase
-                  .from('habits')
-                  .update({ current_streak: nextStreak, longest_streak: nextBestStreak })
-                  .eq('id', h.id);
               } catch (err) {
                 console.warn('Error syncing widget-toggled habit to DB:', err);
+                if (isRetryableMutationError(err)) {
+                  await enqueueApiMutationForRetry(
+                    desiredStatus
+                      ? { path: '/api/habits/log', method: 'POST', body: postBody, label: 'habits/log' }
+                      : { path: deletePath, method: 'DELETE', label: 'habits/log' }
+                  );
+                }
               }
             })()
           );
@@ -361,7 +366,10 @@ export default function HabitList({
   };
 
   const fetchAllHabitLogs = async () => {
-    const { logs } = await apiFetch<{ logs: any[] }>('/api/habits/log');
+    const sinceDate = new Date();
+    sinceDate.setDate(sinceDate.getDate() - 365);
+    const sinceStr = `${sinceDate.getFullYear()}-${String(sinceDate.getMonth() + 1).padStart(2, '0')}-${String(sinceDate.getDate()).padStart(2, '0')}`;
+    const { logs } = await apiFetch<{ logs: any[] }>(`/api/habits/log?since=${encodeURIComponent(sinceStr)}`);
     return (logs || []).map((l: any) => ({
       id: l.id,
       habit_id: l.habit_id,
@@ -369,8 +377,14 @@ export default function HabitList({
     }));
   };
 
+  const HABITS_REFETCH_THROTTLE_MS = 5_000;
+
   const fetchHabits = async (forceRefresh: boolean = false) => {
     if (!userId) return;
+    isFetchingHabitsRef.current = true;
+    lastHabitsFetchAtRef.current = Date.now();
+    const reqVersion = ++fetchVersionRef.current;
+    const snapshotSeq = { ...habitMutationSeqRef.current };
     try {
       if (habitsRef.current.length === 0) setLoading(true);
 
@@ -378,6 +392,7 @@ export default function HabitList({
         apiFetch<{ habits: any[] }>('/api/habits'),
         fetchAllHabitLogs(),
       ]);
+      if (reqVersion !== fetchVersionRef.current) return;
       const habitRes = { data: habitRows || [] };
 
       // Filter in JS so habits with is_active = true or null are safely included
@@ -399,6 +414,13 @@ export default function HabitList({
       const today = getTodayStr();
       lastLoadedDateRef.current = today;
       const mappedHabits = activeHabits.map((h: any) => {
+        if (
+          togglingIdsRef.current.has(h.id) ||
+          (habitMutationSeqRef.current[h.id] ?? 0) !== (snapshotSeq[h.id] ?? 0)
+        ) {
+          const localMatch = habitsRef.current.find((lh) => lh.id === h.id);
+          if (localMatch) return localMatch;
+        }
         const completedDatesSet = completionsMap[h.id] || new Set<string>();
         const completedDates = Array.from(completedDatesSet);
         const { currentStreak, bestStreak } = calculateHabitStreak(h, completedDates, today);
@@ -419,15 +441,31 @@ export default function HabitList({
         };
       });
 
+      hasLoadedHabitsRef.current = true;
       habitsRef.current = mappedHabits;
       setHabits(mappedHabits);
       queryCache.setSync(`user:${userId}:habits_v2`, mappedHabits);
     } catch (e) {
       console.error('Error fetching habits:', e);
     } finally {
+      isFetchingHabitsRef.current = false;
       setLoading(false);
     }
   };
+
+  const refreshHabitsThrottled = useCallback(
+    async (forceImmediate = false) => {
+      if (!userId) return;
+      if (isFetchingHabitsRef.current) return;
+      if (!forceImmediate && togglingIdsRef.current.size > 0) return;
+      const now = Date.now();
+      if (!forceImmediate && now - lastHabitsFetchAtRef.current < HABITS_REFETCH_THROTTLE_MS) {
+        return;
+      }
+      await fetchHabits(true);
+    },
+    [userId]
+  );
 
   useEffect(() => {
     if (userId) {
@@ -454,6 +492,7 @@ export default function HabitList({
               completed_today: completedDates.includes(today),
             };
           });
+          hasLoadedHabitsRef.current = true;
           habitsRef.current = refreshedCached;
           setHabits(refreshedCached);
           setLoading(false);
@@ -463,7 +502,7 @@ export default function HabitList({
     }
   }, [userId]);
 
-  // Refresh habits when returning to foreground across midnight or after widget interactions
+  // Refresh habits when returning to foreground (same day or across midnight) or switching back to Plan tab
   useEffect(() => {
     if (!userId) return;
     const sub = AppState.addEventListener('change', async (nextState) => {
@@ -479,19 +518,26 @@ export default function HabitList({
         }
       } catch {}
 
-      if (dateChanged || hadWidgetToggles) {
+      if (dateChanged) {
         lastLoadedDateRef.current = today;
-        await fetchHabits(true);
       }
+      await refreshHabitsThrottled(dateChanged || hadWidgetToggles);
     });
     return () => {
       sub.remove();
     };
-  }, [userId]);
+  }, [userId, refreshHabitsThrottled]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshHabitsThrottled(false);
+    }, [refreshHabitsThrottled])
+  );
 
   const handleToggle = async (id: string, _currentStatus?: boolean, _currentStreak?: number) => {
     if (togglingIdsRef.current.has(id)) return;
     togglingIdsRef.current.add(id);
+    habitMutationSeqRef.current[id] = (habitMutationSeqRef.current[id] ?? 0) + 1;
 
     try {
       const today = getTodayStr();
@@ -549,42 +595,68 @@ export default function HabitList({
         handleMilestoneTrigger(updatedHabit, nextStreak);
       }
 
-      if (nextStatus) {
-        await apiFetch('/api/habits/log', {
-          method: 'POST',
-          body: JSON.stringify({ habit_id: id, completed_date: today }),
-        });
+      let serverHabit: any = null;
+      const postBody = {
+        habit_id: id,
+        completed_date: today,
+        current_streak: nextStreak,
+        longest_streak: nextBestStreak,
+      };
+      const deletePath = `/api/habits/log?habit_id=${encodeURIComponent(id)}&completed_date=${encodeURIComponent(today)}&current_streak=${nextStreak}&longest_streak=${nextBestStreak}`;
 
-        await apiFetch('/api/habits', {
-          method: 'PATCH',
-          body: JSON.stringify({
-            id,
-            current_streak: nextStreak,
-            longest_streak: nextBestStreak,
-          }),
-        });
+      try {
+        if (nextStatus) {
+          const res = await apiFetch<{ log: any; habit?: any }>('/api/habits/log', {
+            method: 'POST',
+            body: JSON.stringify(postBody),
+          });
+          serverHabit = res?.habit;
 
-        // Award XP for habit completion
-        awardXP(5, 'Habit Logged');
-        void recordMilestoneForReview('habit');
-      } else {
-        await apiFetch(
-          `/api/habits/log?habit_id=${encodeURIComponent(id)}&completed_date=${encodeURIComponent(today)}`,
-          { method: 'DELETE' }
-        );
+          // Award XP for habit completion
+          awardXP(5, 'Habit Logged');
+          void recordMilestoneForReview('habit');
+        } else {
+          const res = await apiFetch<{ success: boolean; habit?: any }>(deletePath, {
+            method: 'DELETE',
+          });
+          serverHabit = res?.habit;
+        }
+      } catch (writeErr: any) {
+        if (isRetryableMutationError(writeErr)) {
+          console.warn('Transient error logging habit; queued for offline retry:', writeErr);
+          await enqueueApiMutationForRetry(
+            nextStatus
+              ? { path: '/api/habits/log', method: 'POST', body: postBody, label: 'habits/log' }
+              : { path: deletePath, method: 'DELETE', label: 'habits/log' }
+          );
+          if (nextStatus) {
+            awardXP(5, 'Habit Logged');
+            void recordMilestoneForReview('habit');
+          }
+          DeviceEventEmitter.emit(HABIT_GROUP_UPDATED_EVENT);
+          return;
+        }
+        throw writeErr;
+      }
 
-        await apiFetch('/api/habits', {
-          method: 'PATCH',
-          body: JSON.stringify({
-            id,
-            current_streak: nextStreak,
-            longest_streak: nextBestStreak,
-          }),
+      if (serverHabit) {
+        const reconciled = {
+          ...updatedHabit,
+          current_streak: serverHabit.current_streak ?? updatedHabit.current_streak,
+          longest_streak: serverHabit.longest_streak ?? updatedHabit.longest_streak,
+        };
+        habitsRef.current = habitsRef.current.map((h) => (h.id === id ? reconciled : h));
+        setHabits((prev) => {
+          const nextList = prev.map((h) => (h.id === id ? reconciled : h));
+          if (userId) queryCache.setSync(`user:${userId}:habits_v2`, nextList);
+          return nextList;
         });
       }
+
       DeviceEventEmitter.emit(HABIT_GROUP_UPDATED_EVENT);
     } catch (e) {
       console.error('Error toggling habit completion:', e);
+      Alert.alert('Could not update habit', 'Please check your connection and try again.');
       try {
         await fetchHabits(true);
       } catch (fetchError) {
@@ -602,29 +674,26 @@ export default function HabitList({
     }
     setSubmitting(true);
     try {
-      const payload = {
-        user_id: userId,
-        name: newName.trim(),
-        icon: newEmoji.trim(),
-        color: '#3B82F6',
-        current_streak: 0,
-        is_active: true,
-        position: habits.length + 1,
-      };
+      const { habit } = await apiFetch<{ habit: any }>('/api/habits', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newName.trim(),
+          icon: newEmoji.trim(),
+          color: '#3B82F6',
+          current_streak: 0,
+          longest_streak: 0,
+          is_active: true,
+          position: habits.length + 1,
+        }),
+      });
 
-      const { data, error } = await supabase
-        .from('habits')
-        .insert([payload])
-        .select();
-
-      if (error) throw error;
-      if (data) {
-        fetchHabits();
+      if (habit) {
+        await fetchHabits(true);
         setNewName('');
         setIsAdding(false);
       }
     } catch (e: any) {
-      Alert.alert('Error', e.message || 'Failed to add habit');
+      Alert.alert('Error', 'Could not add habit. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -632,16 +701,20 @@ export default function HabitList({
 
   const handleDeleteHabit = async (id: string) => {
     try {
-      setHabits(prev => prev.filter(h => h.id !== id));
-      const { error } = await supabase
-        .from('habits')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
+      setHabits((prev) => {
+        const nextList = prev.filter((h) => h.id !== id);
+        habitsRef.current = nextList;
+        if (userId) {
+          queryCache.setSync(`user:${userId}:habits_v2`, nextList);
+        }
+        return nextList;
+      });
+      await apiFetch(`/api/habits?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to delete habit');
-      fetchHabits();
+      fetchHabits(true);
     }
   };
 
@@ -815,8 +888,15 @@ export default function HabitList({
                           text: 'Save',
                           onPress: async (newName?: string) => {
                             if (newName?.trim()) {
-                              await supabase.from('habits').update({ name: newName.trim() }).eq('id', habit.id);
-                              fetchHabits(true);
+                              try {
+                                await apiFetch('/api/habits', {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ id: habit.id, name: newName.trim() }),
+                                });
+                                fetchHabits(true);
+                              } catch {
+                                Alert.alert('Error', 'Could not rename habit. Please try again.');
+                              }
                             }
                           },
                         },

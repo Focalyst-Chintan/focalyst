@@ -8,6 +8,7 @@ import { takeRecommendedPreset } from '@/lib/onboarding/plan'
 import { Lock, Play } from 'lucide-react'
 import { HeroCard } from '@/components/mobile/ui'
 import { plainCopy } from '@/components/mobile/copy'
+import { unlockFocusChimeAudio } from '@/lib/focus/focusChime'
 
 const POMODORO_PRESETS = [
     { label: '25/5×4', focusMinutes: 25, breakMinutes: 5, sets: 4 },
@@ -65,6 +66,8 @@ export default function PomodoroSection({ userPlan }: { userPlan: string }) {
             router.push('/paywall')
             return
         }
+
+        unlockFocusChimeAudio()
 
         // Navigate to active timer
         router.push(`/focus/timer?focus=${focusDuration}&break=${breakDuration}&sets=${sets}`)

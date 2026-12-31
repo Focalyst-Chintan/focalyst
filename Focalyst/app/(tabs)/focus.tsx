@@ -22,6 +22,10 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import { supabase } from '../../src/utils/supabase';
 import { apiFetch } from '../../src/services/apiClient';
+import {
+  enqueueApiMutationForRetry,
+  isRetryableMutationError,
+} from '../../src/services/outageResilienceService';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
@@ -36,6 +40,7 @@ import { useNotifications } from '../../src/hooks/useNotifications';
 import { SeamlessRadialTimerDial } from '../../components/focus/SeamlessRadialTimerDial';
 import { DurationDialModal } from '../../components/focus/DurationDialModal';
 import { TaskPickerModal, type FocusTaskOption } from '../../components/focus/TaskPickerModal';
+import { normalizeYYYYMMDD } from '../../components/plan/TaskForm';
 import { BlockDistractionsCard } from '../../components/blocking/BlockDistractionsCard';
 import { BlockingStatusStrip } from '../../components/blocking/BlockingStatusStrip';
 import { TactilePressable } from '../../components/ui/TactilePressable';
@@ -187,8 +192,28 @@ export default function FocusTab() {
   const [timeLeft, setTimeLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [confirmEndEarly, setConfirmEndEarly] = useState(false);
+function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
+  return (rawTasks || [])
+    .filter((t: any) => t && !t.is_completed && t.title)
+    .sort((a: any, b: any) => {
+      const posDiff = (a.position ?? 0) - (b.position ?? 0);
+      if (posDiff !== 0) return posDiff;
+      return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    })
+    .map((t: any) => ({
+      id: String(t.id),
+      title: String(t.title),
+      due_date: normalizeYYYYMMDD(t.due_date),
+      priority: t.priority ?? null,
+    }));
+}
   const [dialTarget, setDialTarget] = useState<'focus' | 'break' | 'sets' | null>(null);
-  const [focusTasks, setFocusTasks] = useState<FocusTaskOption[]>([]);
+  const initialCachedTasks = currentUserId
+    ? mapRawTasksToFocusOptions(queryCache.getSync<any[]>(`user:${currentUserId}:tasks`) || [])
+    : [];
+  const [focusTasks, setFocusTasks] = useState<FocusTaskOption[]>(initialCachedTasks);
+  const focusTasksRef = useRef<FocusTaskOption[]>(initialCachedTasks);
+  focusTasksRef.current = focusTasks;
   const [loadingFocusTasks, setLoadingFocusTasks] = useState(false);
   const [taskPickerOpen, setTaskPickerOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<FocusTaskOption | null>(null);
@@ -200,13 +225,72 @@ export default function FocusTab() {
   const sessionIdRef = useRef<string | null>(null);
   const loggedMinutesRef = useRef<number>(0);
 
+  const FOCUS_COMPLETE_NOTIF_ID_KEY = '@focalyst_focus_complete_notif_id';
+  const phaseScheduleSeqRef = useRef(0);
+
   // Notification scheduling helpers
   const {
     schedulePomodoroAlert,
+    triggerImmediateFocusCompleteNotification,
     scheduleCountdownAlert,
     cancelNotification,
     preferences: notifPrefs,
   } = useNotifications();
+
+  const clearScheduledTimerNotification = useCallback(async () => {
+    phaseScheduleSeqRef.current += 1;
+    const memId = pomodoroNotifIdRef.current;
+    pomodoroNotifIdRef.current = null;
+    if (memId) {
+      await cancelNotification(memId).catch(() => {});
+    }
+    try {
+      const storedId = await AsyncStorage.getItem(FOCUS_COMPLETE_NOTIF_ID_KEY);
+      if (storedId && storedId !== memId) {
+        await cancelNotification(storedId).catch(() => {});
+      }
+      await AsyncStorage.removeItem(FOCUS_COMPLETE_NOTIF_ID_KEY);
+    } catch {}
+  }, [cancelNotification]);
+
+  const schedulePhaseCompleteNotification = useCallback(
+    async (phase: 'focus' | 'break', remainingSeconds: number) => {
+      // Capture and cancel ONLY the previous notification ID without racing against the new schedule
+      const seq = ++phaseScheduleSeqRef.current;
+      const prevMemId = pomodoroNotifIdRef.current;
+      pomodoroNotifIdRef.current = null;
+      if (prevMemId) {
+        void cancelNotification(prevMemId).catch(() => {});
+      }
+      try {
+        const storedId = await AsyncStorage.getItem(FOCUS_COMPLETE_NOTIF_ID_KEY);
+        if (storedId && storedId !== prevMemId) {
+          void cancelNotification(storedId).catch(() => {});
+        }
+      } catch {}
+
+      const id = await schedulePomodoroAlert(remainingSeconds, {
+        phase,
+        focusMinutes: focusDurationMinRef.current,
+        bypassPreferenceCheck: true,
+      });
+
+      const expectedView = phase === 'break' ? 'break' : 'pomodoro';
+      if (
+        id &&
+        seq === phaseScheduleSeqRef.current &&
+        timerRunningRef.current &&
+        !isPausedRef.current &&
+        activeViewRef.current === expectedView
+      ) {
+        pomodoroNotifIdRef.current = id;
+        AsyncStorage.setItem(FOCUS_COMPLETE_NOTIF_ID_KEY, id).catch(() => {});
+      } else if (id) {
+        await cancelNotification(id).catch(() => {});
+      }
+    },
+    [cancelNotification, schedulePomodoroAlert]
+  );
 
   useEffect(() => {
     if (activeView === 'config') {
@@ -251,40 +335,46 @@ export default function FocusTab() {
   const blocking = useBlocking();
   const blockingArmed = blocking.supported && !!blocking.config.setupCompletedAt && blocking.config.enabled;
 
+  const syncFocusTasksFromCache = useCallback((uid?: string | null) => {
+    const targetUid = uid || currentUserId || userId;
+    if (!targetUid) return false;
+    const cached = queryCache.getSync<any[]>(`user:${targetUid}:tasks`);
+    if (Array.isArray(cached) && cached.length > 0) {
+      const mapped = mapRawTasksToFocusOptions(cached);
+      setFocusTasks(mapped);
+      return true;
+    }
+    return false;
+  }, [currentUserId, userId]);
+
   const fetchFocusTasks = useCallback(async (forceRefresh = false) => {
     try {
+      const hasCachedNow = syncFocusTasksFromCache();
       const { data: { session } } = await supabase.auth.getSession();
       const targetUid = session?.user?.id || userId;
       if (!targetUid) return;
       const cacheKey = `user:${targetUid}:tasks`;
-      setLoadingFocusTasks(true);
+      const hasCachedForUid = syncFocusTasksFromCache(targetUid);
+      if (!hasCachedNow && !hasCachedForUid && focusTasksRef.current.length === 0) {
+        setLoadingFocusTasks(true);
+      }
       const freshTasks = await queryCache.fetchWithCache(
         cacheKey,
         async () => {
-          const { data, error } = await supabase
-            .from('tasks')
-            .select('id, title, due_date, priority, is_completed')
-            .eq('user_id', targetUid)
-            .eq('is_completed', false)
-            .order('position', { ascending: true })
-            .order('created_at', { ascending: false });
-          if (error) throw error;
-          return data || [];
+          const { tasks: data } = await apiFetch<{ tasks: any[] }>('/api/tasks?status=open');
+          return (data || []).map((t: any) => ({
+            ...t,
+            due_date: normalizeYYYYMMDD(t.due_date),
+          }));
         },
         60_000,
         forceRefresh || queryCache.isStale(cacheKey)
       );
       if (Array.isArray(freshTasks)) {
-        const mapped: FocusTaskOption[] = freshTasks
-          .filter((t: any) => t && !t.is_completed && t.title)
-          .map((t: any) => ({
-            id: String(t.id),
-            title: String(t.title),
-            due_date: t.due_date ?? null,
-            priority: t.priority ?? null,
-          }));
+        const mapped = mapRawTasksToFocusOptions(freshTasks);
         setFocusTasks(mapped);
         if (selectedTaskRef.current && !mapped.some((t) => t.id === selectedTaskRef.current?.id)) {
+          selectedTaskRef.current = null;
           setSelectedTask(null);
         }
       }
@@ -293,12 +383,13 @@ export default function FocusTab() {
     } finally {
       setLoadingFocusTasks(false);
     }
-  }, [userId]);
+  }, [userId, syncFocusTasksFromCache]);
 
   useFocusEffect(
     useCallback(() => {
+      syncFocusTasksFromCache();
       void fetchFocusTasks(false);
-    }, [fetchFocusTasks])
+    }, [syncFocusTasksFromCache, fetchFocusTasks])
   );
 
   const persistPomodoroSnapshot = useCallback((opts: {
@@ -384,24 +475,9 @@ export default function FocusTab() {
         setNumber,
       });
 
-      if (pomodoroNotifIdRef.current) {
-        const prevId = pomodoroNotifIdRef.current;
-        pomodoroNotifIdRef.current = null;
-        cancelNotification(prevId).catch(() => {});
-      }
-      if (notifPrefs.pomodoro_alerts_enabled) {
-        schedulePomodoroAlert(safeDurationSec)
-          .then((id) => {
-            if (id && timerRunningRef.current && !isPausedRef.current) {
-              pomodoroNotifIdRef.current = id;
-            } else if (id) {
-              cancelNotification(id).catch(() => {});
-            }
-          })
-          .catch(() => {});
-      }
+      void schedulePhaseCompleteNotification(view === 'break' ? 'break' : 'focus', safeDurationSec);
     },
-    [cancelNotification, notifPrefs.pomodoro_alerts_enabled, persistPomodoroSnapshot, schedulePomodoroAlert]
+    [persistPomodoroSnapshot, schedulePhaseCompleteNotification]
   );
 
   const startTimer = useCallback((customSeconds?: number) => {
@@ -481,15 +557,11 @@ export default function FocusTab() {
         setNumber: 1,
       });
 
-      if (pomodoroNotifIdRef.current) {
-        const prevId = pomodoroNotifIdRef.current;
-        pomodoroNotifIdRef.current = null;
-        cancelNotification(prevId).catch(() => {});
-      }
+      void clearScheduledTimerNotification();
     } catch (e) {
       console.warn('Error in stopTimer:', e);
     }
-  }, [cancelNotification, persistPomodoroSnapshot]);
+  }, [clearScheduledTimerNotification, persistPomodoroSnapshot]);
 
   const hydratePomodoroFromStorage = useCallback(async (): Promise<boolean> => {
     try {
@@ -785,6 +857,7 @@ export default function FocusTab() {
 
   // Countdown States
   const [countdowns, setCountdowns] = useState<CountdownItem[]>([]);
+  const hasLoadedCountdownsRef = useRef<boolean>(false);
   const [activeMenuCountdownId, setActiveMenuCountdownId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(Date.now());
 
@@ -890,6 +963,7 @@ export default function FocusTab() {
         }));
 
         queryCache.setSync(cacheKey, merged);
+        hasLoadedCountdownsRef.current = true;
         setCountdowns(merged);
       }
     } catch (e) {
@@ -926,7 +1000,10 @@ export default function FocusTab() {
     if (currentUserId) {
       setUserId(currentUserId);
       const cached = queryCache.getSync<any[]>(`user:${currentUserId}:countdowns`);
-      if (cached) setCountdowns(cached);
+      if (cached) {
+        hasLoadedCountdownsRef.current = true;
+        setCountdowns(cached);
+      }
       fetchCountdowns(currentUserId);
     }
   }, [currentUserId]);
@@ -936,7 +1013,11 @@ export default function FocusTab() {
     let cancelled = false;
     const syncCountdowns = async () => {
       if (!countdowns || countdowns.length === 0) {
-        await syncAllWidgetsFromApp({ countdowns: [] });
+        if (!hasLoadedCountdownsRef.current) return;
+        await syncAllWidgetsFromApp({
+          countdown: { title: '', dateLabel: '', targetDateIso: '' },
+          countdowns: [],
+        });
         return;
       }
 
@@ -994,78 +1075,17 @@ export default function FocusTab() {
       const uid = session?.user?.id || userId;
       if (!uid) return;
 
-      const todayStr = getLocalYMD();
-
-      // 1. Try atomic increment RPC if installed
-      let rpcSucceeded = false;
-      try {
-        const { error: rpcErr } = await supabase.rpc('increment_daily_focus', {
-          p_user_id: uid,
-          p_date: todayStr,
-          p_focus_mins: focusMinsToAdd,
-          p_break_mins: breakMinsToAdd,
-        });
-        if (!rpcErr) rpcSucceeded = true;
-      } catch {}
-
-      // 2. Direct fallback query & upsert on daily_focus_activity table
-      if (!rpcSucceeded) {
-        const { data: existingRow } = await supabase
-          .from('daily_focus_activity')
-          .select('focus_time_minutes, break_time_minutes')
-          .eq('user_id', uid)
-          .eq('date', todayStr)
-          .maybeSingle();
-
-        if (existingRow) {
-          const newFocus = (existingRow.focus_time_minutes || 0) + focusMinsToAdd;
-          const newBreak = (existingRow.break_time_minutes || 0) + breakMinsToAdd;
-          await supabase
-            .from('daily_focus_activity')
-            .update({
-              focus_time_minutes: newFocus,
-              break_time_minutes: newBreak,
-            })
-            .eq('user_id', uid)
-            .eq('date', todayStr);
-        } else {
-          await supabase
-            .from('daily_focus_activity')
-            .insert([{
-              user_id: uid,
-              date: todayStr,
-              focus_time_minutes: focusMinsToAdd,
-              break_time_minutes: breakMinsToAdd,
-            }]);
-        }
-      }
-
-      // 3. Additively increment total_focus_minutes on users table
-      if (focusMinsToAdd > 0) {
-        const { data: userData } = await supabase
-          .from('users')
-          .select('total_focus_minutes')
-          .eq('id', uid)
-          .single();
-
-        const currentMinutes = (userData as any)?.total_focus_minutes || 0;
-        await supabase
-          .from('users')
-          .update({ total_focus_minutes: currentMinutes + focusMinsToAdd })
-          .eq('id', uid);
-      }
-
-      // 4. Invalidate cache on both RAM & AsyncStorage and notify Insights tab
+      // Invalidate cache on both RAM & AsyncStorage and notify Insights tab
       queryCache.invalidatePrefix(`user:${uid}:insights`);
       queryCache.invalidatePrefix('insights');
       DeviceEventEmitter.emit('refreshInsights');
       DeviceEventEmitter.emit('FOCALYST_FOCUS_ACTIVITY_UPDATED');
     } catch (e) {
-      console.warn('Error recording focus activity to Supabase:', e);
+      console.warn('Error refreshing focus activity:', e);
     }
   };
 
-  // ─── Log Pomodoro session to Supabase ────────────────────────────────────────
+  // ─── Log Pomodoro session to Azure PostgreSQL ─────────────────────────────────
   // elapsedMinutes: exact minutes focused (supports completed sets & partial sessions)
   const logPomodoroSession = async (
     elapsedMinutes: number,
@@ -1088,27 +1108,46 @@ export default function FocusTab() {
           ? Math.round(breakDuration / 60)
           : 0;
 
-      // Insert pomodoro_sessions row (with task_id matching web schema, plus safe fallback)
       const linkedTaskId = selectedTaskRef.current?.id ?? null;
-      const baseRow = {
-        user_id: uid,
-        focus_minutes: elapsedMinutes,
-        break_minutes: calculatedBreakMinutes,
-        sets_planned: totalSets,
-        sets_completed: setsCompleted,
+      const clampedFocus = Math.max(0, Math.min(1440, Math.round(elapsedMinutes)));
+      const clampedBreak = Math.max(0, Math.min(480, Math.round(calculatedBreakMinutes)));
+      const clampedPlanned = Math.max(0, Math.min(100, Math.round(totalSets)));
+      const clampedCompleted = Math.max(0, Math.min(100, Math.round(setsCompleted)));
+
+      const sessionPayload = {
+        task_id: linkedTaskId,
+        focus_minutes: clampedFocus,
+        break_minutes: clampedBreak,
+        sets_planned: clampedPlanned,
+        sets_completed: clampedCompleted,
         was_completed: wasCompleted,
         started_at: sessionStartedAtRef.current || new Date().toISOString(),
         completed_at: new Date().toISOString(),
+        local_date: getLocalYMD(),
       };
-      const { error: insertErr } = await supabase
-        .from('pomodoro_sessions')
-        .insert([{ ...baseRow, task_id: linkedTaskId }]);
-      if (insertErr) {
-        await supabase.from('pomodoro_sessions').insert([baseRow]);
+
+      // /api/focus-sessions inserts pomodoro_sessions and atomically updates daily_focus_activity
+      try {
+        await apiFetch('/api/focus-sessions', {
+          method: 'POST',
+          body: JSON.stringify(sessionPayload),
+        });
+      } catch (postErr) {
+        if (isRetryableMutationError(postErr)) {
+          console.warn('Transient error logging pomodoro session; queued for offline retry:', postErr);
+          await enqueueApiMutationForRetry({
+            path: '/api/focus-sessions',
+            method: 'POST',
+            body: sessionPayload,
+            label: 'focus-sessions',
+          });
+        } else {
+          throw postErr;
+        }
       }
 
-      // Additive upsert into daily_focus_activity and users table
-      await recordFocusActivityToSupabase(elapsedMinutes, calculatedBreakMinutes);
+      // Invalidate insights cache and emit refresh events
+      await recordFocusActivityToSupabase(clampedFocus, clampedBreak);
 
       // Award XP with idempotency key for completed focus sessions
       if (wasCompleted) {
@@ -1133,7 +1172,7 @@ export default function FocusTab() {
   );
 
   // ─── Unified Single-Fire Phase Completion ───────────────────────────────────
-  const completeCurrentPhase = useCallback(() => {
+  const completeCurrentPhase = useCallback((opts?: { fromBackgroundExpiry?: boolean }) => {
     const view = activeViewRef.current;
     const setNum = currentSetRef.current;
     if (view !== 'pomodoro' && view !== 'break') return;
@@ -1151,6 +1190,16 @@ export default function FocusTab() {
     }
     endTimeMsRef.current = null;
 
+    // Cancel ONLY the finished phase's scheduled notification ID synchronously before starting the next phase
+    const finishedNotifId = pomodoroNotifIdRef.current;
+    pomodoroNotifIdRef.current = null;
+    if (finishedNotifId) {
+      void cancelNotification(finishedNotifId).catch(() => {});
+    }
+
+    const shouldPlayForegroundAlert =
+      !opts?.fromBackgroundExpiry && AppState.currentState === 'active';
+
     try {
       const plannedSets = totalSetsRef.current;
       const fMin = focusDurationMinRef.current;
@@ -1163,6 +1212,10 @@ export default function FocusTab() {
           void logPomodoroSession(fMin, isFinalSet, 1);
         } catch (e) {
           console.warn('Error logging completed focus phase:', e);
+        }
+
+        if (shouldPlayForegroundAlert) {
+          void triggerImmediateFocusCompleteNotification('focus', fMin);
         }
 
         if (!isFinalSet) {
@@ -1188,6 +1241,10 @@ export default function FocusTab() {
           console.warn('Error logging completed break phase:', e);
         }
 
+        if (shouldPlayForegroundAlert) {
+          void triggerImmediateFocusCompleteNotification('break');
+        }
+
         if (setNum < plannedSets) {
           const nextSet = setNum + 1;
           beginTimerPhase({
@@ -1211,7 +1268,7 @@ export default function FocusTab() {
         isTransitioningRef.current = false;
       });
     }
-  }, [beginTimerPhase, blocking.session, stopTimer, triggerPhaseFeedback]);
+  }, [beginTimerPhase, blocking.session, cancelNotification, stopTimer, triggerImmediateFocusCompleteNotification, triggerPhaseFeedback]);
 
   completeCurrentPhaseRef.current = completeCurrentPhase;
 
@@ -1227,7 +1284,7 @@ export default function FocusTab() {
         ) {
           const rem = Math.max(0, Math.ceil((endTimeMsRef.current - Date.now()) / 1000));
           if (rem <= 0) {
-            completeCurrentPhase();
+            completeCurrentPhase({ fromBackgroundExpiry: true });
           } else {
             timeLeftRef.current = rem;
             setTimeLeft(rem);
@@ -1430,11 +1487,7 @@ export default function FocusTab() {
     setTimeLeft(rem);
     setTimerRunning(false);
 
-    if (pomodoroNotifIdRef.current) {
-      const prevId = pomodoroNotifIdRef.current;
-      pomodoroNotifIdRef.current = null;
-      cancelNotification(prevId).catch(() => {});
-    }
+    void clearScheduledTimerNotification();
 
     persistPomodoroSnapshot({
       view: activeViewRef.current,
@@ -1911,8 +1964,9 @@ export default function FocusTab() {
               <Text style={[styles.inputLabel, isDarkMode && { color: '#FFFFFF' }]}>Task</Text>
               <Pressable
                 onPress={() => {
+                  syncFocusTasksFromCache();
                   setTaskPickerOpen(true);
-                  void fetchFocusTasks(true);
+                  void fetchFocusTasks(false);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Select Focus Task"

@@ -5,7 +5,10 @@ import { supabase, getCoalescedSession } from './supabase';
 import { queryCache } from './queryCache';
 import { isProPlan } from './plan';
 import { BLOCKING_HISTORY_UPDATED } from '../services/blockingTelemetrySync';
-import { clearWidgetsOnSignOut } from '../services/widgetSync';
+import {
+  clearWidgetsOnSignOut,
+  refreshCountdownWidgetFromServer,
+} from '../services/widgetSync';
 
 export interface UserProfile {
   id: string;
@@ -256,6 +259,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       if (isMounted) setLoading(false);
     }, 2500);
 
+    let signedInViaEventDuringInit = false;
+
     async function initAuth() {
       let hasCachedSession = false;
 
@@ -266,10 +271,17 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(rawBoot);
           if (parsed?.user?.id) {
             hasCachedSession = true;
+            // Synchronously assign refs so background session resolution never sees a stale null ref
+            userRef.current = parsed.user;
             setUser(parsed.user);
             // Only trust a cached profile that belongs to the cached user.
             if (parsed.profile?.id === parsed.user.id) {
-              setProfile({ ...parsed.profile, isPro: isProPlan(parsed.profile.plan, parsed.profile.plan_expires_at) });
+              const hydratedProfile: UserProfile = {
+                ...parsed.profile,
+                isPro: isProPlan(parsed.profile.plan, parsed.profile.plan_expires_at),
+              };
+              profileRef.current = hydratedProfile;
+              setProfile(hydratedProfile);
             }
             setLoading(false);
             clearTimeout(safetyTimer);
@@ -281,24 +293,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         console.warn('[UserContext] Boot snapshot hydration warning:', e);
       }
 
-      // 2. Background verification with Supabase
+      // 2. Shared coalesced verification with Supabase (aligned with 12s resilientFetch refresh window)
       try {
-        const sessionResult = await Promise.race([
-          supabase.auth.getSession(),
-          new Promise<{ data: { session: null }; error: any }>((resolve) =>
-            setTimeout(() => resolve({ data: { session: null }, error: null }), 2500)
-          ),
-        ]);
+        const sessionResult = await getCoalescedSession();
 
         if (!isMounted) return;
-        const currentSession = sessionResult?.data?.session ?? null;
-        const sessionError = sessionResult?.error;
+        const currentSession = sessionResult.session ?? sessionResult.data?.session ?? null;
+        const sessionError = sessionResult.error;
+        const isTransientOrTimedOut = sessionResult.timedOut || sessionResult.isTransientError;
 
-        // Validate token against Supabase auth server when a session exists
         let verifiedUser = currentSession?.user ?? null;
-        let authInvalid = false;
 
-        if (verifiedUser && !authInvalid) {
+        if (verifiedUser) {
           try {
             const { data: userData, error: userError } = await Promise.race([
               supabase.auth.getUser(),
@@ -312,14 +318,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // If session is missing, expired, or invalid, clear stale boot snapshot & sign out
         if (!verifiedUser) {
           // Do not clobber a user that just signed in via onAuthStateChange while initAuth was in flight.
-          if (userRef.current) return;
-          if (!currentSession && !sessionError && hasCachedSession) {
+          if (signedInViaEventDuringInit) return;
+          // NEVER wipe local cache or force sign-out on a slow refresh timeout or transient network outage!
+          if (isTransientOrTimedOut || sessionError || currentSession) {
+            if (isMounted) setLoading(false);
+            return;
+          }
+          // Confirmed non-timed-out signed-out state (session === null and no transient/network error)
+          if (hasCachedSession) {
             await clearUserLocalData();
           }
-          if (currentSession || sessionError) return;
           userRef.current = null;
           profileRef.current = null;
           setUser(null);
@@ -334,6 +344,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         clearTimeout(safetyTimer);
         await queryCache.hydrateUserSnapshots(verifiedUser.id);
         void fetchUserProfile(verifiedUser.id, verifiedUser);
+        void refreshCountdownWidgetFromServer(verifiedUser.id);
       } catch (e) {
         console.warn('[UserContext] Session init warning:', e);
       } finally {
@@ -377,6 +388,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setProfile(null);
       } else if (nextSession?.user) {
+        signedInViaEventDuringInit = true;
         // Switching accounts (or signing in after someone else): drop everything of the previous user.
         const previousUserId = userRef.current?.id ?? profileRef.current?.id;
         const switched = !!previousUserId && previousUserId !== nextSession.user.id;
@@ -403,6 +415,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         void persistBootSnapshot(nextSession.user, keptProfile);
         await queryCache.hydrateUserSnapshots(nextSession.user.id);
         void fetchUserProfile(nextSession.user.id, nextSession.user, shouldForceRefresh);
+        if (isFreshSignIn) {
+          void refreshCountdownWidgetFromServer(nextSession.user.id, true);
+        }
       }
     });
 

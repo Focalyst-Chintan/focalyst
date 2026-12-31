@@ -2699,3 +2699,390 @@ export async function awardUserXp(
   });
 }
 
+// ============================================================================
+// Unified Insights Summary (Mobile + Web)
+// ============================================================================
+
+export interface InsightsDailyBucket {
+  date: string;
+  focus_time_minutes: number;
+  break_time_minutes: number;
+}
+
+export interface InsightsHabitItem {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  current_streak: number;
+  longest_streak: number;
+  frequency: string | null;
+  custom_days: number[] | null;
+  position: number | null;
+  total_days: number;
+  this_week_days: number;
+  last_week_days: number;
+}
+
+export interface InsightsSummaryResult {
+  today: string;
+  weekStart: string;
+  weekEnd: string;
+  monthStart: string;
+  monthEnd: string;
+  user: {
+    plan: string;
+    plan_expires_at: string | null;
+    total_xp: number;
+    current_level: number;
+    current_title: string;
+  };
+  focus: {
+    totalMinutes: number;
+    totalHours: number;
+    thisWeekMinutes: number;
+    prevWeekMinutes: number;
+    isoThisWeekMinutes: number;
+    isoPrevWeekMinutes: number;
+    dailyActivity: InsightsDailyBucket[];
+  };
+  tasks: {
+    completed: number;
+    total: number;
+    todayCompleted: number;
+    todayTotal: number;
+    pendingCount: number;
+    lastWeekCompleted: number;
+    lastWeekTotal: number;
+  };
+  habits: {
+    activeCount: number;
+    weeklyCompleted: number;
+    weeklyTotal: number;
+    lastWeekCompleted: number;
+    items: InsightsHabitItem[];
+  };
+}
+
+function isValidYMD(val: unknown): val is string {
+  if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function parseYMDToUtcMs(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return Date.UTC(y, m - 1, d, 0, 0, 0, 0);
+}
+
+function formatUtcMsToYMD(ms: number): string {
+  const dt = new Date(ms);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysToYMD(ymd: string, deltaDays: number): string {
+  return formatUtcMsToYMD(parseYMDToUtcMs(ymd) + deltaDays * 86_400_000);
+}
+
+export async function getInsightsSummary(
+  userId: string,
+  options: {
+    today?: string;
+    weekStart?: string;
+    monthStart?: string;
+    tzOffsetMinutes?: number;
+  } = {}
+): Promise<InsightsSummaryResult> {
+  const fallbackToday = new Date().toISOString().slice(0, 10);
+  const today = isValidYMD(options.today) ? options.today : fallbackToday;
+  const [todayYear, todayMonth] = today.split('-').map(Number);
+
+  const todayUtcDate = new Date(parseYMDToUtcMs(today));
+  const dayOfWeekSun0 = todayUtcDate.getUTCDay(); // 0 = Sun .. 6 = Sat
+  const defaultSunWeekStart = addDaysToYMD(today, -dayOfWeekSun0);
+  const weekStart = isValidYMD(options.weekStart) ? options.weekStart : defaultSunWeekStart;
+  const weekEnd = addDaysToYMD(weekStart, 6);
+  const prevWeekStart = addDaysToYMD(weekStart, -7);
+  const prevWeekEnd = addDaysToYMD(weekStart, -1);
+
+  // Monday-Sunday ISO week bounds (used by Web productivity trend & weekly comparisons)
+  const diffToMon = dayOfWeekSun0 === 0 ? -6 : 1 - dayOfWeekSun0;
+  const isoWeekStart = addDaysToYMD(today, diffToMon);
+  const isoWeekEnd = addDaysToYMD(isoWeekStart, 6);
+  const isoPrevWeekStart = addDaysToYMD(isoWeekStart, -7);
+  const isoPrevWeekEnd = addDaysToYMD(isoWeekStart, -1);
+
+  const defaultMonthStart = `${today.slice(0, 7)}-01`;
+  const monthStart = isValidYMD(options.monthStart) ? options.monthStart : defaultMonthStart;
+  const [mYear, mMonth] = monthStart.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(mYear || todayYear, mMonth || todayMonth, 0)).getUTCDate();
+  const monthEnd = `${monthStart.slice(0, 7)}-${String(daysInMonth).padStart(2, '0')}`;
+
+  const yearAgo = addDaysToYMD(today, -365);
+
+  const rawTz = Number(options.tzOffsetMinutes);
+  const tzOffsetMinutes =
+    Number.isFinite(rawTz) && rawTz >= -840 && rawTz <= 840 ? Math.trunc(rawTz) : 0;
+
+  const startOfTodayMs = parseYMDToUtcMs(today) + tzOffsetMinutes * 60_000;
+  const startOfTodayIso = new Date(startOfTodayMs).toISOString();
+  const endOfTodayIso = new Date(startOfTodayMs + 86_400_000 - 1).toISOString();
+
+  const lastWeekStartIso = new Date(parseYMDToUtcMs(isoPrevWeekStart) + tzOffsetMinutes * 60_000).toISOString();
+  const lastWeekEndIso = new Date(parseYMDToUtcMs(isoPrevWeekEnd) + tzOffsetMinutes * 60_000 + 86_400_000 - 1).toISOString();
+
+  const earliestActivityDate = [monthStart, weekStart, prevWeekStart, isoPrevWeekStart].sort()[0];
+  const latestActivityDate = [today, weekEnd, monthEnd, isoWeekEnd].sort().slice(-1)[0];
+
+  return withUserDb(userId, async (client) => {
+    const userRes = await client.query<{
+      plan: string | null;
+      plan_expires_at: string | null;
+      total_xp: number | null;
+      current_level: number | null;
+      current_title: string | null;
+    }>(
+      `select plan, plan_expires_at, total_xp, current_level, current_title
+       from public.users
+       where id = $1
+       limit 1`,
+      [userId]
+    );
+
+    const focusTotalsRes = await client.query<{
+      dfa_total_minutes: number;
+      dfa_count: number;
+      pomo_total_minutes: number;
+    }>(
+      `select
+         coalesce((select sum(focus_time_minutes) from public.daily_focus_activity where user_id = $1), 0)::float8 as dfa_total_minutes,
+         (select count(*)::int from public.daily_focus_activity where user_id = $1) as dfa_count,
+         coalesce((
+           select sum(coalesce(focus_minutes, 0) * case when coalesce(sets_completed, 0) > 0 then sets_completed else 1 end)
+           from public.pomodoro_sessions
+           where user_id = $1
+         ), 0)::float8 as pomo_total_minutes`,
+      [userId]
+    );
+
+    const dailyRes = await client.query<{
+      date: string;
+      focus_time_minutes: number;
+      break_time_minutes: number;
+    }>(
+      `select
+         to_char(date, 'YYYY-MM-DD') as date,
+         coalesce(focus_time_minutes, 0)::float8 as focus_time_minutes,
+         coalesce(break_time_minutes, 0)::float8 as break_time_minutes
+       from public.daily_focus_activity
+       where user_id = $1 and date >= $2::date and date <= $3::date
+       order by date asc`,
+      [userId, earliestActivityDate, latestActivityDate]
+    );
+
+    const tasksRes = await client.query<{
+      all_total: number;
+      all_completed: number;
+      pending_count: number;
+      completed_today_count: number;
+      last_week_total: number;
+      last_week_completed: number;
+    }>(
+      `select
+         count(*)::int as all_total,
+         count(*) filter (where coalesce(is_completed, false) = true)::int as all_completed,
+         count(*) filter (where coalesce(is_completed, false) = false)::int as pending_count,
+         count(*) filter (
+           where coalesce(is_completed, false) = true
+             and completed_at >= $2::timestamptz
+             and completed_at <= $3::timestamptz
+         )::int as completed_today_count,
+         count(*) filter (
+           where created_at >= $4::timestamptz
+             and created_at <= $5::timestamptz
+         )::int as last_week_total,
+         count(*) filter (
+           where created_at >= $4::timestamptz
+             and created_at <= $5::timestamptz
+             and coalesce(is_completed, false) = true
+         )::int as last_week_completed
+       from public.tasks
+       where user_id = $1`,
+      [userId, startOfTodayIso, endOfTodayIso, lastWeekStartIso, lastWeekEndIso]
+    );
+
+    const habitsRes = await client.query<{
+      id: string;
+      name: string;
+      icon: string | null;
+      color: string | null;
+      current_streak: number;
+      longest_streak: number;
+      frequency: string | null;
+      custom_days: number[] | null;
+      position: number | null;
+    }>(
+      `select
+         id,
+         name,
+         icon,
+         color,
+         coalesce(current_streak, 0)::int as current_streak,
+         coalesce(longest_streak, 0)::int as longest_streak,
+         frequency,
+         custom_days,
+         position
+       from public.habits
+       where user_id = $1 and coalesce(is_active, true) = true
+       order by position asc nulls last, created_at asc`,
+      [userId]
+    );
+
+    const habitLogsAggRes = await client.query<{
+      habit_id: string;
+      total_days: number;
+      this_week_days: number;
+      last_week_days: number;
+    }>(
+      `select
+         habit_id,
+         count(*)::int as total_days,
+         count(*) filter (where completed_date >= $3::date and completed_date <= $4::date)::int as this_week_days,
+         count(*) filter (where completed_date >= $5::date and completed_date <= $6::date)::int as last_week_days
+       from public.habit_logs
+       where user_id = $1 and completed_date >= $2::date
+       group by habit_id`,
+      [userId, yearAgo, weekStart, weekEnd, isoPrevWeekStart, isoPrevWeekEnd]
+    );
+
+    const uRow = userRes.rows[0];
+    const totalXp = Number(uRow?.total_xp ?? 0);
+    const derivedLevel = getLevelFromXp(totalXp);
+    const currentLevel = Number(uRow?.current_level ?? derivedLevel.level) || 1;
+    const currentTitle = uRow?.current_title || derivedLevel.title || 'Ignition';
+
+    const fTotals = focusTotalsRes.rows[0];
+    const totalMinutes =
+      Number(fTotals?.dfa_count ?? 0) > 0
+        ? Number(fTotals?.dfa_total_minutes ?? 0)
+        : Number(fTotals?.pomo_total_minutes ?? 0);
+    const totalHours = totalMinutes / 60;
+
+    const dailyActivity: InsightsDailyBucket[] = dailyRes.rows.map((r) => ({
+      date: String(r.date).slice(0, 10),
+      focus_time_minutes: Number(r.focus_time_minutes) || 0,
+      break_time_minutes: Number(r.break_time_minutes) || 0,
+    }));
+
+    let thisWeekMinutes = 0;
+    let prevWeekMinutes = 0;
+    let isoThisWeekMinutes = 0;
+    let isoPrevWeekMinutes = 0;
+    for (const row of dailyActivity) {
+      if (row.date >= weekStart && row.date <= weekEnd) {
+        thisWeekMinutes += row.focus_time_minutes;
+      }
+      if (row.date >= prevWeekStart && row.date <= prevWeekEnd) {
+        prevWeekMinutes += row.focus_time_minutes;
+      }
+      if (row.date >= isoWeekStart && row.date <= isoWeekEnd) {
+        isoThisWeekMinutes += row.focus_time_minutes;
+      }
+      if (row.date >= isoPrevWeekStart && row.date <= isoPrevWeekEnd) {
+        isoPrevWeekMinutes += row.focus_time_minutes;
+      }
+    }
+
+    const tRow = tasksRes.rows[0];
+    const allTotal = Number(tRow?.all_total ?? 0);
+    const allCompleted = Number(tRow?.all_completed ?? 0);
+    const pendingCount = Number(tRow?.pending_count ?? 0);
+    const completedTodayCount = Number(tRow?.completed_today_count ?? 0);
+    const lastWeekTotal = Number(tRow?.last_week_total ?? 0);
+    const lastWeekCompleted = Number(tRow?.last_week_completed ?? 0);
+
+    const logMap = new Map<string, { total_days: number; this_week_days: number; last_week_days: number }>();
+    let thisWeekHabitCompletions = 0;
+    let lastWeekHabitCompletions = 0;
+    for (const l of habitLogsAggRes.rows) {
+      const entry = {
+        total_days: Number(l.total_days) || 0,
+        this_week_days: Number(l.this_week_days) || 0,
+        last_week_days: Number(l.last_week_days) || 0,
+      };
+      logMap.set(l.habit_id, entry);
+      thisWeekHabitCompletions += entry.this_week_days;
+      lastWeekHabitCompletions += entry.last_week_days;
+    }
+
+    const habitItems: InsightsHabitItem[] = habitsRes.rows.map((h) => {
+      const counts = logMap.get(h.id);
+      return {
+        id: h.id,
+        name: h.name,
+        icon: h.icon,
+        color: h.color,
+        current_streak: Number(h.current_streak) || 0,
+        longest_streak: Number(h.longest_streak) || 0,
+        frequency: h.frequency,
+        custom_days: h.custom_days,
+        position: h.position,
+        total_days: counts?.total_days ?? 0,
+        this_week_days: counts?.this_week_days ?? 0,
+        last_week_days: counts?.last_week_days ?? 0,
+      };
+    });
+
+    const activeCount = habitItems.length;
+    const weeklyHabitTotal = Math.max(1, activeCount * 7);
+
+    return {
+      today,
+      weekStart,
+      weekEnd,
+      monthStart,
+      monthEnd,
+      user: {
+        plan: uRow?.plan || 'free',
+        plan_expires_at: uRow?.plan_expires_at ? String(uRow.plan_expires_at) : null,
+        total_xp: totalXp,
+        current_level: currentLevel,
+        current_title: currentTitle,
+      },
+      focus: {
+        totalMinutes,
+        totalHours,
+        thisWeekMinutes,
+        prevWeekMinutes,
+        isoThisWeekMinutes,
+        isoPrevWeekMinutes,
+        dailyActivity,
+      },
+      tasks: {
+        completed: allCompleted,
+        total: allTotal,
+        todayCompleted: completedTodayCount,
+        todayTotal: pendingCount + completedTodayCount,
+        pendingCount,
+        lastWeekCompleted,
+        lastWeekTotal,
+      },
+      habits: {
+        activeCount,
+        weeklyCompleted: thisWeekHabitCompletions,
+        weeklyTotal: weeklyHabitTotal,
+        lastWeekCompleted: lastWeekHabitCompletions,
+        items: habitItems,
+      },
+    };
+  });
+}
+

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Focalyst",
     "slug": "Focalyst",
-    "version": "1.1.10",
+    "version": "1.1.12",
     "orientation": "default",
     "icon": "./assets/images/app-icon.png",
     "scheme": "online.focalyst",
@@ -17,7 +17,7 @@
       },
       "supportsTablet": true,
       "requireFullScreen": false,
-      "buildNumber": "66",
+      "buildNumber": "68",
       "usesAppleSignIn": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Focalyst needs access to your microphone to record voice notes and dictate in AI chat.",
@@ -46,8 +46,9 @@
     },
     "android": {
       "package": "online.focalyst",
-      "versionCode": 50,
-      "version": "1.1.11",
+      "versionCode": 52,
+      "version": "1.1.12",
+      "allowBackup": false,
       "intentFilters": [
         {
           "action": "VIEW",
@@ -273,7 +274,7 @@
           "android": {
             "enableProguardInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keepattributes *Annotation*, RuntimeVisibleAnnotations, InnerClasses, Signature, EnclosingMethod\n-keep class kotlin.Metadata { *; }\n-keepclassmembers class * {\n  @com.facebook.react.uimanager.annotations.ReactProp <methods>;\n  @com.facebook.react.uimanager.annotations.ReactPropGroup <methods>;\n}\n-keep class com.facebook.react.bridge.JavaScriptModule { *; }\n-keep class com.facebook.react.bridge.NativeModule { *; }\n-keep class com.facebook.hermes.unicode.** { *; }\n-keep class com.swmansion.reanimated.** { *; }\n-dontwarn com.facebook.react.**\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n# Distraction blocker: services, shield activity and receiver are reached by reflection and the manifest.\n-keep class expo.modules.screentimeblocker.** { *; }\n-keepclassmembers class expo.modules.screentimeblocker.** { *; }\n-keep class online.focalyst.**WidgetProvider { *; }\n-keep class online.focalyst.BaseFocalystWidgetProvider { *; }\n-keep class online.focalyst.FocalystWidgetsModule { *; }\n-keep class online.focalyst.FocalystWidgetsPackage { *; }\n-keep class online.focalyst.WidgetSizeHelper { *; }"
+            "extraProguardRules": "-keepattributes *Annotation*, RuntimeVisibleAnnotations, InnerClasses, Signature, EnclosingMethod\n-keep class kotlin.Metadata { *; }\n-keepclassmembers class * {\n  @com.facebook.react.uimanager.annotations.ReactProp <methods>;\n  @com.facebook.react.uimanager.annotations.ReactPropGroup <methods>;\n}\n-keep class com.facebook.react.bridge.JavaScriptModule { *; }\n-keep class com.facebook.react.bridge.NativeModule { *; }\n-keep class com.facebook.hermes.unicode.** { *; }\n-keep class com.swmansion.reanimated.** { *; }\n-keep class com.reactnativecommunity.asyncstorage.** { *; }\n-keepclassmembers class com.reactnativecommunity.asyncstorage.** { *; }\n-dontwarn com.facebook.react.**\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n# Distraction blocker: services, shield activity and receiver are reached by reflection and the manifest.\n-keep class expo.modules.screentimeblocker.** { *; }\n-keepclassmembers class expo.modules.screentimeblocker.** { *; }\n-keep class online.focalyst.**WidgetProvider { *; }\n-keep class online.focalyst.BaseFocalystWidgetProvider { *; }\n-keep class online.focalyst.FocalystWidgetsModule { *; }\n-keep class online.focalyst.FocalystWidgetsPackage { *; }\n-keep class online.focalyst.WidgetSizeHelper { *; }"
           },
           "ios": {
             "deploymentTarget": "16.4",

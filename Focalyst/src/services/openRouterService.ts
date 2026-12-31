@@ -851,7 +851,6 @@ export async function executeTool(
 
         const isDaily = args.frequency !== 'custom';
         const habitPayload: any = {
-          user_id: userId,
           name: (args.name || '').trim(),
           frequency: isDaily ? 'daily' : 'custom',
           custom_days: isDaily ? null : args.custom_days || [],
@@ -863,16 +862,19 @@ export async function executeTool(
           is_active: true,
         };
 
-        const { data, error } = await supabase.from('habits').insert([habitPayload]).select().single();
-        if (error) throw error;
+        const { habit: data } = await apiFetch<{ habit: any }>('/api/habits', {
+          method: 'POST',
+          body: JSON.stringify(habitPayload),
+        });
+        if (!data) throw new Error('Failed to create habit');
         return { success: true, data: { id: data.id, name: data.name } };
       }
 
       case 'create_calendar_event': {
         const payload: any = {
-          user_id: userId,
           title: (args.title || '').trim(),
           day: args.day,
+          reminder_date: args.day,
           start_time: args.start_time || '08:00 AM',
           end_time: args.end_time || '09:00 AM',
           all_day: Boolean(args.all_day),
@@ -880,9 +882,12 @@ export async function executeTool(
           repeat_mode: 'Never',
         };
 
-        const { data, error } = await supabase.from('reminders').insert([payload]).select().single();
-        if (error) throw error;
-        return { success: true, data: { id: data.id, title: data.title, day: data.day } };
+        const { reminder: data } = await apiFetch<{ reminder: any }>('/api/reminders', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (!data) throw new Error('Failed to create reminder');
+        return { success: true, data: { id: data.id, title: data.title, day: data.day || args.day } };
       }
 
       case 'create_countdown': {

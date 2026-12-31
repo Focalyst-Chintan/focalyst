@@ -21,7 +21,8 @@ function getExpoWidgetsModule(): typeof import('expo-widgets') | null {
   }
 }
 import { queryCache } from '../utils/queryCache';
-import { supabase, getCoalescedSession } from '../utils/supabase';
+import { getCoalescedSession } from '../utils/supabase';
+import { apiFetch } from './apiClient';
 import StreakWidget from '../widgets/StreakWidget';
 import HeatmapWidget from '../widgets/HeatmapWidget';
 import TodoWidget from '../widgets/TodoWidget';
@@ -45,8 +46,13 @@ const COMPLETED_FROM_WIDGET_KEY = '@focalyst_widget_completed_task_ids';
 export const HABIT_TOGGLES_FROM_WIDGET_KEY = '@focalyst_widget_toggled_habits_v1';
 export const CALENDAR_EVENTS_STORAGE_KEY = '@focalyst_calendar_events_widget_v1';
 export const TODO_TASKS_STORAGE_KEY = '@focalyst_todo_tasks_widget_v1';
+export const HABITS_WIDGET_STORAGE_KEY = '@focalyst_habits_widget_v1';
+export const COUNTDOWNS_WIDGET_STORAGE_KEY = '@focalyst_countdowns_widget_v1';
 export const SELECTED_WIDGET_HABIT_KEY = '@focalyst/selected_widget_habit_id';
 export const SELECTED_WIDGET_COUNTDOWN_KEY = '@focalyst/selected_widget_countdown_id';
+
+export type WidgetDomain = 'tasks' | 'habits' | 'countdowns' | 'calendar' | 'pomodoro';
+const hydratedDomains = new Set<WidgetDomain>();
 
 export interface CountdownWidgetItem {
   id: string;
@@ -171,11 +177,13 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
 
   hydrationPromise = (async () => {
     try {
-      const [savedPreset, savedPomo, savedCalendar, savedTasks] = await Promise.all([
+      const [savedPreset, savedPomo, savedCalendar, savedTasks, savedHabits, savedCountdowns] = await Promise.all([
         AsyncStorage.getItem(WIDGET_PRESET_STORAGE_KEY),
         AsyncStorage.getItem(POMODORO_SESSION_STORAGE_KEY),
         AsyncStorage.getItem(CALENDAR_EVENTS_STORAGE_KEY),
         AsyncStorage.getItem(TODO_TASKS_STORAGE_KEY),
+        AsyncStorage.getItem(HABITS_WIDGET_STORAGE_KEY),
+        AsyncStorage.getItem(COUNTDOWNS_WIDGET_STORAGE_KEY),
       ]);
       if (savedPreset) {
         currentPayload.preset = savedPreset as WidgetColorPreset;
@@ -185,6 +193,7 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
           const parsedCal = JSON.parse(savedCalendar);
           if (Array.isArray(parsedCal)) {
             currentPayload.calendarEvents = parsedCal;
+            hydratedDomains.add('calendar');
           } else if (parsedCal && typeof parsedCal === 'object') {
             if (Array.isArray(parsedCal.events)) {
               currentPayload.calendarEvents = parsedCal.events;
@@ -194,6 +203,7 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
             if (Array.isArray(parsedCal.upcoming)) {
               currentPayload.upcomingCalendarEvents = parsedCal.upcoming;
             }
+            hydratedDomains.add('calendar');
           }
         } catch {}
       }
@@ -202,6 +212,34 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
           const parsedTasks = JSON.parse(savedTasks);
           if (Array.isArray(parsedTasks)) {
             currentPayload.tasks = parsedTasks;
+            hydratedDomains.add('tasks');
+          }
+        } catch {}
+      }
+      if (savedHabits) {
+        try {
+          const parsedHabits = JSON.parse(savedHabits);
+          if (parsedHabits && typeof parsedHabits === 'object') {
+            if (typeof parsedHabits.habitName === 'string') currentPayload.habitName = parsedHabits.habitName;
+            if (typeof parsedHabits.streakDays === 'number') currentPayload.streakDays = parsedHabits.streakDays;
+            if (typeof parsedHabits.totalDays === 'number') currentPayload.totalDays = parsedHabits.totalDays;
+            if (Array.isArray(parsedHabits.gridLevels)) currentPayload.gridLevels = parsedHabits.gridLevels;
+            if (Array.isArray(parsedHabits.habits)) currentPayload.habits = parsedHabits.habits;
+            hydratedDomains.add('habits');
+          }
+        } catch {}
+      }
+      if (savedCountdowns) {
+        try {
+          const parsedCd = JSON.parse(savedCountdowns);
+          if (parsedCd && typeof parsedCd === 'object') {
+            if (parsedCd.countdown && typeof parsedCd.countdown === 'object') {
+              currentPayload.countdown = parsedCd.countdown;
+            }
+            if (Array.isArray(parsedCd.countdowns)) {
+              currentPayload.countdowns = parsedCd.countdowns;
+            }
+            hydratedDomains.add('countdowns');
           }
         } catch {}
       }
@@ -219,6 +257,7 @@ export const ensureWidgetStateHydrated = async (): Promise<void> => {
           } else {
             currentPayload.pomodoro = { ...currentPayload.pomodoro, ...parsed };
           }
+          hydratedDomains.add('pomodoro');
         }
       }
     } catch {}
@@ -234,7 +273,7 @@ export const setWidgetColorPreset = async (preset: WidgetColorPreset) => {
   try {
     await AsyncStorage.setItem(WIDGET_PRESET_STORAGE_KEY, preset);
   } catch {}
-  await pushSnapshotsToNativeWidgets();
+  await pushSnapshotsToNativeWidgets(undefined, 'all');
   payloadListeners.forEach((cb) => cb());
 };
 
@@ -286,10 +325,14 @@ export const reconcileWidgetsToApp = async (knownUserId?: string) => {
         }
       } else {
         try {
-          await supabase
-            .from('tasks')
-            .update({ is_completed: true, completed_at: new Date().toISOString() })
-            .in('id', mergedIds);
+          await Promise.all(
+            mergedIds.map((id) =>
+              apiFetch('/api/tasks', {
+                method: 'PATCH',
+                body: JSON.stringify({ id, is_completed: true }),
+              })
+            )
+          );
         } catch {}
       }
     }
@@ -409,65 +452,42 @@ export const reconcileWidgetsToApp = async (knownUserId?: string) => {
           if (uid) {
             for (const [hId, toggleEntry] of Object.entries(latestStreakToggles)) {
               const targetDate = toggleEntry.date || todayYYYYMMDD;
+              let serverHabit: any = null;
               if (toggleEntry.completed) {
-                const { error: upsertErr } = await supabase
-                  .from('habit_logs')
-                  .upsert(
-                    [{ habit_id: hId, user_id: uid, completed_date: targetDate }],
-                    { onConflict: 'habit_id,completed_date', ignoreDuplicates: true }
-                  );
-                if (upsertErr?.code === '42P10') {
-                  const { data: existingLog } = await supabase
-                    .from('habit_logs')
-                    .select('id')
-                    .eq('habit_id', hId)
-                    .eq('completed_date', targetDate)
-                    .limit(1);
-                  if (!existingLog || existingLog.length === 0) {
-                    await supabase
-                      .from('habit_logs')
-                      .insert([{ habit_id: hId, user_id: uid, completed_date: targetDate }]);
-                  }
-                }
+                const res = await apiFetch<{ log: any; habit?: any }>('/api/habits/log', {
+                  method: 'POST',
+                  body: JSON.stringify({ habit_id: hId, completed_date: targetDate }),
+                });
+                serverHabit = res?.habit;
               } else {
-                await supabase
-                  .from('habit_logs')
-                  .delete()
-                  .eq('habit_id', hId)
-                  .eq('completed_date', targetDate);
+                const res = await apiFetch<{ success: boolean; habit?: any }>(
+                  `/api/habits/log?habit_id=${encodeURIComponent(hId)}&completed_date=${encodeURIComponent(targetDate)}`,
+                  { method: 'DELETE' }
+                );
+                serverHabit = res?.habit;
               }
 
-              // Recalculate true streak from habit_logs and persist to habits table
-              const [{ data: habitRow }, { data: habitLogs }] = await Promise.all([
-                supabase
-                  .from('habits')
-                  .select('id, frequency, custom_days')
-                  .eq('id', hId)
-                  .single(),
-                supabase
-                  .from('habit_logs')
-                  .select('completed_date')
-                  .eq('habit_id', hId)
-                  .order('completed_date', { ascending: false })
-                  .limit(1000),
-              ]);
-              const logDates = (habitLogs || []).map((l: any) => l.completed_date);
-              const { currentStreak, bestStreak } = calculateHabitStreak(
-                habitRow || { frequency: 'daily' },
-                logDates,
-                todayYYYYMMDD
-              );
-              await supabase
-                .from('habits')
-                .update({ current_streak: currentStreak, longest_streak: bestStreak })
-                .eq('id', hId);
-
-              currentPayload.habits = currentPayload.habits.map((item) =>
-                item.id === hId
-                  ? { ...item, streakDays: currentStreak, totalDays: new Set(logDates.map((d: any) => String(d).slice(0, 10))).size }
-                  : item
-              );
+              if (serverHabit) {
+                currentPayload.habits = currentPayload.habits.map((item) =>
+                  item.id === hId
+                    ? {
+                        ...item,
+                        streakDays: serverHabit.current_streak ?? item.streakDays,
+                      }
+                    : item
+                );
+              }
             }
+            await AsyncStorage.setItem(
+              HABITS_WIDGET_STORAGE_KEY,
+              JSON.stringify({
+                habitName: currentPayload.habitName,
+                streakDays: currentPayload.streakDays,
+                totalDays: currentPayload.totalDays,
+                gridLevels: currentPayload.gridLevels,
+                habits: currentPayload.habits,
+              })
+            ).catch(() => {});
             DeviceEventEmitter.emit(HABIT_GROUP_UPDATED_EVENT);
           }
         } catch {}
@@ -639,10 +659,10 @@ export const completeTaskFromWidgetPreview = async (taskId: string, knownUserId?
     }
   } else {
     try {
-      await supabase
-        .from('tasks')
-        .update({ is_completed: true, completed_at: new Date().toISOString() })
-        .eq('id', taskId);
+      await apiFetch('/api/tasks', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: taskId, is_completed: true }),
+      });
       let uid = knownUserId;
       if (!uid) {
         try {
@@ -662,7 +682,8 @@ export const completeTaskFromWidgetPreview = async (taskId: string, knownUserId?
     } catch {}
   }
 
-  await pushSnapshotsToNativeWidgets();
+  await AsyncStorage.setItem(TODO_TASKS_STORAGE_KEY, JSON.stringify(currentPayload.tasks)).catch(() => {});
+  await pushSnapshotsToNativeWidgets(undefined, ['tasks']);
   payloadListeners.forEach((cb) => cb());
 };
 
@@ -738,71 +759,64 @@ export const toggleHabitFromWidgetPreview = async (habitId: string, knownUserId?
         } catch {}
       }
       if (uid) {
+        let serverHabit: any = null;
         if (nextDone) {
-          const { error: upsertErr } = await supabase
-            .from('habit_logs')
-            .upsert(
-              [{ habit_id: habitId, user_id: uid, completed_date: today }],
-              { onConflict: 'habit_id,completed_date', ignoreDuplicates: true }
-            );
-          if (upsertErr?.code === '42P10') {
-            const { data: existingLog } = await supabase
-              .from('habit_logs')
-              .select('id')
-              .eq('habit_id', habitId)
-              .eq('completed_date', today)
-              .limit(1);
-            if (!existingLog || existingLog.length === 0) {
-              await supabase
-                .from('habit_logs')
-                .insert([{ habit_id: habitId, user_id: uid, completed_date: today }]);
-            }
-          }
+          const res = await apiFetch<{ log: any; habit?: any }>('/api/habits/log', {
+            method: 'POST',
+            body: JSON.stringify({
+              habit_id: habitId,
+              completed_date: today,
+              current_streak: nextStreak,
+            }),
+          });
+          serverHabit = res?.habit;
         } else {
-          await supabase
-            .from('habit_logs')
-            .delete()
-            .eq('habit_id', habitId)
-            .eq('completed_date', today);
+          const res = await apiFetch<{ success: boolean; habit?: any }>(
+            `/api/habits/log?habit_id=${encodeURIComponent(habitId)}&completed_date=${encodeURIComponent(today)}&current_streak=${nextStreak}`,
+            { method: 'DELETE' }
+          );
+          serverHabit = res?.habit;
         }
-
-        const [{ data: habitRow }, { data: habitLogs }] = await Promise.all([
-          supabase
-            .from('habits')
-            .select('id, frequency, custom_days')
-            .eq('id', habitId)
-            .single(),
-          supabase
-            .from('habit_logs')
-            .select('completed_date')
-            .eq('habit_id', habitId)
-            .order('completed_date', { ascending: false })
-            .limit(1000),
-        ]);
-        const logDates = (habitLogs || []).map((l: any) => l.completed_date);
-        const { currentStreak, bestStreak } = calculateHabitStreak(
-          habitRow || { frequency: 'daily' },
-          logDates,
-          today
-        );
-        await supabase
-          .from('habits')
-          .update({ current_streak: currentStreak, longest_streak: bestStreak })
-          .eq('id', habitId);
+        if (serverHabit) {
+          currentPayload.habits = currentPayload.habits.map((h) =>
+            h.id === habitId
+              ? { ...h, streakDays: serverHabit.current_streak ?? h.streakDays }
+              : h
+          );
+        }
         DeviceEventEmitter.emit(HABIT_GROUP_UPDATED_EVENT);
       }
     } catch {}
   }
 
-  await pushSnapshotsToNativeWidgets();
+  await AsyncStorage.setItem(
+    HABITS_WIDGET_STORAGE_KEY,
+    JSON.stringify({
+      habitName: currentPayload.habitName,
+      streakDays: currentPayload.streakDays,
+      totalDays: currentPayload.totalDays,
+      gridLevels: currentPayload.gridLevels,
+      habits: currentPayload.habits,
+    })
+  ).catch(() => {});
+  await pushSnapshotsToNativeWidgets(undefined, ['habits']);
   payloadListeners.forEach((cb) => cb());
 };
 
-const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) => {
+const pushSnapshotsToNativeWidgets = async (
+  overrideScheme?: SystemColorScheme,
+  domains?: Iterable<WidgetDomain> | 'all'
+) => {
   if (Platform.OS === 'ios' && !getExpoWidgetsModule()) return;
   if (Platform.OS === 'android' && !NativeModules.FocalystWidgets) return;
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return;
   await ensureWidgetStateHydrated();
+  const targetDomains =
+    domains === 'all' || domains === undefined
+      ? hydratedDomains
+      : new Set<WidgetDomain>(domains);
+  const pushVoiceNote = domains === 'all';
+
   const systemScheme = overrideScheme ?? getSystemScheme();
   const preset = currentPayload.preset;
   const nowDate = new Date();
@@ -828,133 +842,6 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
   const nowMs = Date.now();
   currentPayload.snapshotDate = todayStr;
 
-  const tomorrowHabits = currentPayload.habits.map((h) => ({
-    ...h,
-    completedToday: false,
-    streakDays: h.completedToday ? h.streakDays : 0,
-  }));
-  const dayAfterHabits = currentPayload.habits.map((h) => ({
-    ...h,
-    completedToday: false,
-    streakDays: 0,
-  }));
-
-  const baseStreakProps = {
-    preset,
-    systemScheme,
-    habitName: currentPayload.habitName,
-    streakDays: currentPayload.streakDays,
-    totalDays: currentPayload.totalDays,
-    goalDays: 30,
-    toggledHabitMap: {},
-    lastToggledHabitId: undefined,
-    updatedAtMs: nowMs,
-  };
-
-  if (Platform.OS === 'ios' && typeof StreakWidget.updateTimeline === 'function') {
-    StreakWidget.updateTimeline([
-      {
-        date: nowDate,
-        props: {
-          ...baseStreakProps,
-          snapshotDate: todayStr,
-          habits: currentPayload.habits,
-        },
-      },
-      {
-        date: tomorrowMidnight,
-        props: {
-          ...baseStreakProps,
-          snapshotDate: tomorrowStr,
-          habits: tomorrowHabits,
-        },
-      },
-      {
-        date: dayAfterMidnight,
-        props: {
-          ...baseStreakProps,
-          snapshotDate: dayAfterStr,
-          habits: dayAfterHabits,
-        },
-      },
-    ]);
-  } else if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('StreakWidget', {
-      ...baseStreakProps,
-      snapshotDate: todayStr,
-      habits: currentPayload.habits,
-    });
-  } else {
-    StreakWidget.updateSnapshot({
-      ...baseStreakProps,
-      snapshotDate: todayStr,
-      habits: currentPayload.habits,
-    });
-  }
-
-  let selectedHabitId: string | null = null;
-  try {
-    selectedHabitId = await AsyncStorage.getItem(SELECTED_WIDGET_HABIT_KEY);
-  } catch {}
-  const activeHeatmapHabit =
-    (selectedHabitId && currentPayload.habits.find((h) => h.id === selectedHabitId)) ||
-    currentPayload.habits.find((h) => h.habitName === currentPayload.habitName) ||
-    currentPayload.habits[0];
-
-  const baseHeatmapProps = {
-    preset,
-    systemScheme,
-    habitId: activeHeatmapHabit?.id,
-    habitName: currentPayload.habitName,
-    totalDays: currentPayload.totalDays,
-    gridLevels: currentPayload.gridLevels,
-    activeHabitIndex: 0,
-    toggledHabitMap: {},
-    lastToggledHabitId: undefined,
-    updatedAtMs: nowMs,
-  };
-
-  if (Platform.OS === 'ios' && typeof HeatmapWidget.updateTimeline === 'function') {
-    HeatmapWidget.updateTimeline([
-      {
-        date: nowDate,
-        props: {
-          ...baseHeatmapProps,
-          snapshotDate: todayStr,
-          completedToday: Boolean(activeHeatmapHabit?.completedToday),
-          todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
-          habits: currentPayload.habits,
-        },
-      },
-      {
-        date: tomorrowMidnight,
-        props: {
-          ...baseHeatmapProps,
-          snapshotDate: tomorrowStr,
-          completedToday: false,
-          todayCellIndex: getTodayIndexInMonthlyGrid(tomorrowMidnight),
-          habits: tomorrowHabits,
-        },
-      },
-    ]);
-  } else if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('HeatmapWidget', {
-      ...baseHeatmapProps,
-      snapshotDate: todayStr,
-      completedToday: Boolean(activeHeatmapHabit?.completedToday),
-      todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
-      habits: currentPayload.habits,
-    });
-  } else {
-    HeatmapWidget.updateSnapshot({
-      ...baseHeatmapProps,
-      snapshotDate: todayStr,
-      completedToday: Boolean(activeHeatmapHabit?.completedToday),
-      todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
-      habits: currentPayload.habits,
-    });
-  }
-
   // 8-entry midnight timeline dates: [nowDate, today+1 @ 00:00:01, ..., today+7 @ 00:00:01] (local time)
   const timelineDates: Date[] = [
     nowDate,
@@ -971,192 +858,339 @@ const pushSnapshotsToNativeWidgets = async (overrideScheme?: SystemColorScheme) 
     ),
   ];
 
-  // TodoWidget: 8-entry timeline (tasks due on or before each entry date D + undated tasks)
-  const completedFromWidget = new Set(await consumeWidgetCompletedTaskIds());
-  const buildTodoPropsForDate = (entryYmd: string) => ({
-    preset,
-    systemScheme,
-    title: 'To-Do List',
-    tasks: currentPayload.tasks.filter(
-      (t) =>
-        !t.completed &&
-        !completedFromWidget.has(t.id) &&
-        (!t.dueDate || t.dueDate <= entryYmd)
-    ),
-    completedTaskIds: [],
-    lastCompletedTaskId: undefined,
-  });
+  if (targetDomains.has('habits')) {
+    const tomorrowHabits = currentPayload.habits.map((h) => ({
+      ...h,
+      completedToday: false,
+      streakDays: h.completedToday ? h.streakDays : 0,
+    }));
+    const dayAfterHabits = currentPayload.habits.map((h) => ({
+      ...h,
+      completedToday: false,
+      streakDays: 0,
+    }));
 
-  const todayTodoProps = buildTodoPropsForDate(todayStr);
-  if (Platform.OS === 'ios' && typeof TodoWidget.updateTimeline === 'function') {
-    TodoWidget.updateTimeline(
-      timelineDates.map((d) => ({
-        date: d,
-        props: buildTodoPropsForDate(formatLocalYYYYMMDD(d)),
-      }))
-    );
-  } else if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('TodoWidget', todayTodoProps);
-  } else {
-    TodoWidget.updateSnapshot(todayTodoProps);
-  }
+    const activeTomorrowHabit =
+      tomorrowHabits.find((h) => h.habitName === currentPayload.habitName) || tomorrowHabits[0];
+    const tomorrowTopStreak = activeTomorrowHabit ? activeTomorrowHabit.streakDays : 0;
 
-  const diffMs = Math.max(
-    0,
-    new Date(currentPayload.countdown.targetDateIso).getTime() - Date.now()
-  );
-  const daysLeft = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  const hoursLeft = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
-  const minutesLeft = Math.floor((diffMs / (1000 * 60)) % 60);
-
-  const countdownProps = {
-    preset,
-    systemScheme,
-    eventTitle: currentPayload.countdown.title,
-    targetDateLabel: currentPayload.countdown.dateLabel,
-    daysLeft,
-    hoursLeft,
-    minutesLeft,
-  };
-  if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('CountdownWidget', countdownProps);
-  } else {
-    CountdownWidget.updateSnapshot(countdownProps);
-  }
-
-  const voiceNoteProps = { preset, systemScheme };
-  if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('VoiceNoteWidget', voiceNoteProps);
-  } else {
-    VoiceNoteWidget.updateSnapshot(voiceNoteProps);
-  }
-
-  // CalendarWidget: 8-entry midnight timeline (advances weekday, dayNumber, events, and upcomingEvents at 00:00:01 local time)
-  const compareCalendarEvents = (a: CalendarEventItem, b: CalendarEventItem) => {
-    const dateCmp = (a.dateIso || '').localeCompare(b.dateIso || '');
-    if (dateCmp !== 0) return dateCmp;
-    const timeA = a.sortTime || (a.timeLabel === 'All-day' ? '00:00' : a.timeLabel || '23:59');
-    const timeB = b.sortTime || (b.timeLabel === 'All-day' ? '00:00' : b.timeLabel || '23:59');
-    return timeA.localeCompare(timeB);
-  };
-
-  const allCalendarPool: CalendarEventItem[] = [
-    ...(currentPayload.calendarEvents ?? []),
-    ...(currentPayload.upcomingCalendarEvents ?? []).filter(
-      (u) => !(currentPayload.calendarEvents ?? []).some((e) => e.id === u.id && e.dateIso === u.dateIso)
-    ),
-  ];
-
-  const buildCalendarPropsForDate = (entryDate: Date) => {
-    const entryYmd = formatLocalYYYYMMDD(entryDate);
-    const tomorrowDate = new Date(
-      entryDate.getFullYear(),
-      entryDate.getMonth(),
-      entryDate.getDate() + 1
-    );
-    const tomorrowYmd = formatLocalYYYYMMDD(tomorrowDate);
-    const weekdayLabel = entryDate
-      .toLocaleDateString('en-US', { weekday: 'long' })
-      .toUpperCase();
-    const dayNumber = String(entryDate.getDate());
-
-    const events = allCalendarPool
-      .filter((event) => !event.completed && event.dateIso === entryYmd)
-      .sort(compareCalendarEvents)
-      .map((event) => ({ ...event, isToday: true }));
-
-    const upcomingEvents = allCalendarPool
-      .filter((event) => !event.completed && Boolean(event.dateIso) && (event.dateIso as string) > entryYmd)
-      .sort(compareCalendarEvents)
-      .slice(0, 8)
-      .map((event) => {
-        const dateObj = new Date(`${event.dateIso}T00:00:00`);
-        const dateHeader =
-          event.dateIso === tomorrowYmd
-            ? 'TOMORROW'
-            : `${dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()}, ${dateObj.getDate()} ${dateObj
-                .toLocaleDateString('en-US', { month: 'short' })
-                .toUpperCase()}`;
-        return {
-          ...event,
-          dateHeader,
-          isToday: false,
-        };
-      });
-
-    return {
+    const baseStreakProps = {
       preset,
       systemScheme,
-      weekdayLabel,
-      dayNumber,
-      events,
-      upcomingEvents,
+      habitName: currentPayload.habitName,
+      streakDays: currentPayload.streakDays,
+      totalDays: currentPayload.totalDays,
+      goalDays: 30,
+      toggledHabitMap: {},
+      lastToggledHabitId: undefined,
+      updatedAtMs: nowMs,
     };
-  };
 
-  const todayCalendarProps = buildCalendarPropsForDate(nowDate);
-  if (Platform.OS === 'ios' && typeof CalendarWidget.updateTimeline === 'function') {
-    CalendarWidget.updateTimeline(
-      timelineDates.map((d) => ({
-        date: d,
-        props: buildCalendarPropsForDate(d),
-      }))
-    );
-  } else if (Platform.OS === 'android') {
-    updateAndroidWidgetSnapshot('CalendarWidget', todayCalendarProps);
-  } else {
-    CalendarWidget.updateSnapshot(todayCalendarProps);
-  }
-
-  // Schedule live timeline entries for PomodoroWidget so it counts down on iOS even when app is closed!
-  if (Platform.OS === 'ios' && currentPayload.pomodoro.isRunning && currentPayload.pomodoro.endTimeMs) {
-    const now = Date.now();
-    const endMs = currentPayload.pomodoro.endTimeMs;
-    const totalRemainingSecs = Math.max(0, Math.ceil((endMs - now) / 1000));
-
-    const entries: { date: Date; props: any }[] = [];
-    // Generate 60 entries (every 1s for the first 30s, then every 5s/15s) so iOS ticks live on Home Screen
-    const offsets = [
-      ...Array.from({ length: 30 }, (_, i) => i),
-      ...Array.from({ length: 30 }, (_, i) => 30 + i * 5),
-    ];
-
-    for (const offsetSec of offsets) {
-      const rem = Math.max(0, totalRemainingSecs - offsetSec);
-      entries.push({
-        date: new Date(now + offsetSec * 1000),
-        props: {
-          preset,
-          systemScheme,
-          taskLabel: currentPayload.pomodoro.taskLabel || 'Focus',
-          durationSeconds: rem,
-          isRunning: rem > 0,
-          endTimeMs: rem > 0 ? endMs : undefined,
-          lastAction: 'none',
-          source: 'app',
-          updatedAtMs: currentPayload.pomodoro.updatedAtMs ?? now,
+    if (Platform.OS === 'ios' && typeof StreakWidget.updateTimeline === 'function') {
+      StreakWidget.updateTimeline([
+        {
+          date: nowDate,
+          props: {
+            ...baseStreakProps,
+            snapshotDate: todayStr,
+            habits: currentPayload.habits,
+          },
         },
+        {
+          date: tomorrowMidnight,
+          props: {
+            ...baseStreakProps,
+            streakDays: tomorrowTopStreak,
+            snapshotDate: tomorrowStr,
+            habits: tomorrowHabits,
+          },
+        },
+        {
+          date: dayAfterMidnight,
+          props: {
+            ...baseStreakProps,
+            streakDays: 0,
+            snapshotDate: dayAfterStr,
+            habits: dayAfterHabits,
+          },
+        },
+      ]);
+    } else if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('StreakWidget', {
+        ...baseStreakProps,
+        snapshotDate: todayStr,
+        habits: currentPayload.habits,
       });
-      if (rem === 0) break;
+    } else {
+      StreakWidget.updateSnapshot({
+        ...baseStreakProps,
+        snapshotDate: todayStr,
+        habits: currentPayload.habits,
+      });
     }
 
-    PomodoroWidget.updateTimeline(entries);
-  } else {
-    const pomodoroProps = {
+    let selectedHabitId: string | null = null;
+    try {
+      selectedHabitId = await AsyncStorage.getItem(SELECTED_WIDGET_HABIT_KEY);
+    } catch {}
+    const activeHeatmapHabit =
+      (selectedHabitId && currentPayload.habits.find((h) => h.id === selectedHabitId)) ||
+      currentPayload.habits.find((h) => h.habitName === currentPayload.habitName) ||
+      currentPayload.habits[0];
+
+    const baseHeatmapProps = {
       preset,
       systemScheme,
-      taskLabel: currentPayload.pomodoro.taskLabel || 'Focus',
-      durationSeconds: currentPayload.pomodoro.durationSeconds || 1500,
-      isRunning: currentPayload.pomodoro.isRunning,
-      endTimeMs: currentPayload.pomodoro.endTimeMs || 0,
-      lastAction: 'none' as const,
-      source: 'app' as const,
-      updatedAtMs: currentPayload.pomodoro.updatedAtMs ?? Date.now(),
+      habitId: activeHeatmapHabit?.id,
+      habitName: currentPayload.habitName,
+      totalDays: currentPayload.totalDays,
+      gridLevels: currentPayload.gridLevels,
+      activeHabitIndex: 0,
+      toggledHabitMap: {},
+      lastToggledHabitId: undefined,
+      updatedAtMs: nowMs,
     };
-    if (Platform.OS === 'android') {
-      updateAndroidWidgetSnapshot('PomodoroWidget', pomodoroProps);
+
+    if (Platform.OS === 'ios' && typeof HeatmapWidget.updateTimeline === 'function') {
+      HeatmapWidget.updateTimeline([
+        {
+          date: nowDate,
+          props: {
+            ...baseHeatmapProps,
+            snapshotDate: todayStr,
+            completedToday: Boolean(activeHeatmapHabit?.completedToday),
+            todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
+            habits: currentPayload.habits,
+          },
+        },
+        {
+          date: tomorrowMidnight,
+          props: {
+            ...baseHeatmapProps,
+            snapshotDate: tomorrowStr,
+            completedToday: false,
+            todayCellIndex: getTodayIndexInMonthlyGrid(tomorrowMidnight),
+            habits: tomorrowHabits,
+          },
+        },
+      ]);
+    } else if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('HeatmapWidget', {
+        ...baseHeatmapProps,
+        snapshotDate: todayStr,
+        completedToday: Boolean(activeHeatmapHabit?.completedToday),
+        todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
+        habits: currentPayload.habits,
+      });
     } else {
-      PomodoroWidget.updateSnapshot(pomodoroProps);
+      HeatmapWidget.updateSnapshot({
+        ...baseHeatmapProps,
+        snapshotDate: todayStr,
+        completedToday: Boolean(activeHeatmapHabit?.completedToday),
+        todayCellIndex: getTodayIndexInMonthlyGrid(nowDate),
+        habits: currentPayload.habits,
+      });
+    }
+  }
+
+  if (targetDomains.has('tasks')) {
+    // TodoWidget: 8-entry timeline (tasks due on or before each entry date D + undated tasks)
+    const completedFromWidget = new Set(await consumeWidgetCompletedTaskIds());
+    const buildTodoPropsForDate = (entryYmd: string) => ({
+      preset,
+      systemScheme,
+      title: 'To-Do List',
+      tasks: currentPayload.tasks.filter(
+        (t) =>
+          !t.completed &&
+          !completedFromWidget.has(t.id) &&
+          (!t.dueDate || t.dueDate <= entryYmd)
+      ),
+      completedTaskIds: [],
+      lastCompletedTaskId: undefined,
+    });
+
+    const todayTodoProps = buildTodoPropsForDate(todayStr);
+    if (Platform.OS === 'ios' && typeof TodoWidget.updateTimeline === 'function') {
+      TodoWidget.updateTimeline(
+        timelineDates.map((d) => ({
+          date: d,
+          props: buildTodoPropsForDate(formatLocalYYYYMMDD(d)),
+        }))
+      );
+    } else if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('TodoWidget', todayTodoProps);
+    } else {
+      TodoWidget.updateSnapshot(todayTodoProps);
+    }
+  }
+
+  if (targetDomains.has('countdowns')) {
+    const rawIso = currentPayload.countdown.targetDateIso;
+    const parsedTargetMs = rawIso ? new Date(rawIso).getTime() : NaN;
+    const hasValidTarget = Number.isFinite(parsedTargetMs);
+    if (hasValidTarget || (currentPayload.countdowns && currentPayload.countdowns.length === 0)) {
+      const diffMs = hasValidTarget ? Math.max(0, parsedTargetMs - Date.now()) : 0;
+      const daysLeft = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+      const hoursLeft = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
+      const minutesLeft = Math.floor((diffMs / (1000 * 60)) % 60);
+
+      const countdownProps = {
+        preset,
+        systemScheme,
+        eventTitle: currentPayload.countdown.title,
+        targetDateLabel: currentPayload.countdown.dateLabel,
+        daysLeft,
+        hoursLeft,
+        minutesLeft,
+      };
+      if (Platform.OS === 'android') {
+        updateAndroidWidgetSnapshot('CountdownWidget', countdownProps);
+      } else {
+        CountdownWidget.updateSnapshot(countdownProps);
+      }
+    }
+  }
+
+  if (pushVoiceNote) {
+    const voiceNoteProps = { preset, systemScheme };
+    if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('VoiceNoteWidget', voiceNoteProps);
+    } else {
+      VoiceNoteWidget.updateSnapshot(voiceNoteProps);
+    }
+  }
+
+  if (targetDomains.has('calendar')) {
+    // CalendarWidget: 8-entry midnight timeline (advances weekday, dayNumber, events, and upcomingEvents at 00:00:01 local time)
+    const compareCalendarEvents = (a: CalendarEventItem, b: CalendarEventItem) => {
+      const dateCmp = (a.dateIso || '').localeCompare(b.dateIso || '');
+      if (dateCmp !== 0) return dateCmp;
+      const timeA = a.sortTime || (a.timeLabel === 'All-day' ? '00:00' : a.timeLabel || '23:59');
+      const timeB = b.sortTime || (b.timeLabel === 'All-day' ? '00:00' : b.timeLabel || '23:59');
+      return timeA.localeCompare(timeB);
+    };
+
+    const allCalendarPool: CalendarEventItem[] = [
+      ...(currentPayload.calendarEvents ?? []),
+      ...(currentPayload.upcomingCalendarEvents ?? []).filter(
+        (u) => !(currentPayload.calendarEvents ?? []).some((e) => e.id === u.id && e.dateIso === u.dateIso)
+      ),
+    ];
+
+    const buildCalendarPropsForDate = (entryDate: Date) => {
+      const entryYmd = formatLocalYYYYMMDD(entryDate);
+      const tomorrowDate = new Date(
+        entryDate.getFullYear(),
+        entryDate.getMonth(),
+        entryDate.getDate() + 1
+      );
+      const tomorrowYmd = formatLocalYYYYMMDD(tomorrowDate);
+      const weekdayLabel = entryDate
+        .toLocaleDateString('en-US', { weekday: 'long' })
+        .toUpperCase();
+      const dayNumber = String(entryDate.getDate());
+
+      const events = allCalendarPool
+        .filter((event) => !event.completed && event.dateIso === entryYmd)
+        .sort(compareCalendarEvents)
+        .map((event) => ({ ...event, isToday: true }));
+
+      const upcomingEvents = allCalendarPool
+        .filter((event) => !event.completed && Boolean(event.dateIso) && (event.dateIso as string) > entryYmd)
+        .sort(compareCalendarEvents)
+        .slice(0, 8)
+        .map((event) => {
+          const dateObj = new Date(`${event.dateIso}T00:00:00`);
+          const dateHeader =
+            event.dateIso === tomorrowYmd
+              ? 'TOMORROW'
+              : `${dateObj.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase()}, ${dateObj.getDate()} ${dateObj
+                  .toLocaleDateString('en-US', { month: 'short' })
+                  .toUpperCase()}`;
+          return {
+            ...event,
+            dateHeader,
+            isToday: false,
+          };
+        });
+
+      return {
+        preset,
+        systemScheme,
+        weekdayLabel,
+        dayNumber,
+        events,
+        upcomingEvents,
+      };
+    };
+
+    const todayCalendarProps = buildCalendarPropsForDate(nowDate);
+    if (Platform.OS === 'ios' && typeof CalendarWidget.updateTimeline === 'function') {
+      CalendarWidget.updateTimeline(
+        timelineDates.map((d) => ({
+          date: d,
+          props: buildCalendarPropsForDate(d),
+        }))
+      );
+    } else if (Platform.OS === 'android') {
+      updateAndroidWidgetSnapshot('CalendarWidget', todayCalendarProps);
+    } else {
+      CalendarWidget.updateSnapshot(todayCalendarProps);
+    }
+  }
+
+  if (targetDomains.has('pomodoro')) {
+    // Schedule live timeline entries for PomodoroWidget so it counts down on iOS even when app is closed!
+    if (Platform.OS === 'ios' && currentPayload.pomodoro.isRunning && currentPayload.pomodoro.endTimeMs) {
+      const now = Date.now();
+      const endMs = currentPayload.pomodoro.endTimeMs;
+      const totalRemainingSecs = Math.max(0, Math.ceil((endMs - now) / 1000));
+
+      const entries: { date: Date; props: any }[] = [];
+      // Generate 60 entries (every 1s for the first 30s, then every 5s/15s) so iOS ticks live on Home Screen
+      const offsets = [
+        ...Array.from({ length: 30 }, (_, i) => i),
+        ...Array.from({ length: 30 }, (_, i) => 30 + i * 5),
+      ];
+
+      for (const offsetSec of offsets) {
+        const rem = Math.max(0, totalRemainingSecs - offsetSec);
+        entries.push({
+          date: new Date(now + offsetSec * 1000),
+          props: {
+            preset,
+            systemScheme,
+            taskLabel: currentPayload.pomodoro.taskLabel || 'Focus',
+            durationSeconds: rem,
+            isRunning: rem > 0,
+            endTimeMs: rem > 0 ? endMs : undefined,
+            lastAction: 'none',
+            source: 'app',
+            updatedAtMs: currentPayload.pomodoro.updatedAtMs ?? now,
+          },
+        });
+        if (rem === 0) break;
+      }
+
+      PomodoroWidget.updateTimeline(entries);
+    } else {
+      const pomodoroProps = {
+        preset,
+        systemScheme,
+        taskLabel: currentPayload.pomodoro.taskLabel || 'Focus',
+        durationSeconds: currentPayload.pomodoro.durationSeconds || 1500,
+        isRunning: currentPayload.pomodoro.isRunning,
+        endTimeMs: currentPayload.pomodoro.endTimeMs || 0,
+        lastAction: 'none' as const,
+        source: 'app' as const,
+        updatedAtMs: currentPayload.pomodoro.updatedAtMs ?? Date.now(),
+      };
+      if (Platform.OS === 'android') {
+        updateAndroidWidgetSnapshot('PomodoroWidget', pomodoroProps);
+      } else {
+        PomodoroWidget.updateSnapshot(pomodoroProps);
+      }
     }
   }
 };
@@ -1167,6 +1201,8 @@ export const syncAllWidgetsFromApp = async (
 ) => {
   await ensureWidgetStateHydrated();
   if (isReconciling) return;
+
+  const updatedDomains = new Set<WidgetDomain>();
 
   if (partialData) {
     // Never allow a caller that didn't explicitly set preset to overwrite currentPayload.preset
@@ -1182,18 +1218,24 @@ export const syncAllWidgetsFromApp = async (
       preset: nextPreset,
     };
     if (partialData.pomodoro) {
+      hydratedDomains.add('pomodoro');
+      updatedDomains.add('pomodoro');
       await AsyncStorage.setItem(
         POMODORO_SESSION_STORAGE_KEY,
         JSON.stringify(currentPayload.pomodoro)
       );
     }
     if (partialData.tasks) {
+      hydratedDomains.add('tasks');
+      updatedDomains.add('tasks');
       await AsyncStorage.setItem(
         TODO_TASKS_STORAGE_KEY,
         JSON.stringify(currentPayload.tasks)
       );
     }
     if (partialData.calendarEvents || partialData.upcomingCalendarEvents) {
+      hydratedDomains.add('calendar');
+      updatedDomains.add('calendar');
       await AsyncStorage.setItem(
         CALENDAR_EVENTS_STORAGE_KEY,
         JSON.stringify({
@@ -1202,21 +1244,132 @@ export const syncAllWidgetsFromApp = async (
         })
       );
     }
+    if (
+      partialData.habits !== undefined ||
+      partialData.habitName !== undefined ||
+      partialData.streakDays !== undefined ||
+      partialData.totalDays !== undefined ||
+      partialData.gridLevels !== undefined
+    ) {
+      hydratedDomains.add('habits');
+      updatedDomains.add('habits');
+      await AsyncStorage.setItem(
+        HABITS_WIDGET_STORAGE_KEY,
+        JSON.stringify({
+          habitName: currentPayload.habitName,
+          streakDays: currentPayload.streakDays,
+          totalDays: currentPayload.totalDays,
+          gridLevels: currentPayload.gridLevels,
+          habits: currentPayload.habits,
+        })
+      );
+    }
+    if (partialData.countdown !== undefined || partialData.countdowns !== undefined) {
+      hydratedDomains.add('countdowns');
+      updatedDomains.add('countdowns');
+      await AsyncStorage.setItem(
+        COUNTDOWNS_WIDGET_STORAGE_KEY,
+        JSON.stringify({
+          countdown: currentPayload.countdown,
+          countdowns: currentPayload.countdowns,
+        })
+      );
+    }
   }
 
-  await pushSnapshotsToNativeWidgets(overrideSystemScheme);
+  await pushSnapshotsToNativeWidgets(
+    overrideSystemScheme,
+    partialData?.preset ? 'all' : updatedDomains.size > 0 ? updatedDomains : 'all'
+  );
   payloadListeners.forEach((cb) => cb());
+};
+
+let lastCountdownServerSyncAt = 0;
+let inFlightCountdownSync: Promise<void> | null = null;
+
+/**
+ * Populates CountdownWidget exclusively from /api/countdowns?active=true (never from reminders).
+ * Safe to call on app boot and foreground resume even before visiting the Focus tab.
+ */
+export const refreshCountdownWidgetFromServer = async (
+  knownUserId?: string,
+  force = false
+): Promise<void> => {
+  const now = Date.now();
+  if (!force && now - lastCountdownServerSyncAt < 20_000) return;
+  if (inFlightCountdownSync) return inFlightCountdownSync;
+
+  inFlightCountdownSync = (async () => {
+    try {
+      let uid = knownUserId;
+      if (!uid) {
+        const { data } = await getCoalescedSession();
+        uid = data?.session?.user?.id;
+      }
+      if (!uid) return;
+
+      const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true', {
+        timeoutMs: 10_000,
+      });
+      const rawCountdowns = Array.isArray(res?.countdowns) ? res.countdowns : [];
+      lastCountdownServerSyncAt = Date.now();
+
+      queryCache.setSync(`user:${uid}:countdowns`, rawCountdowns);
+
+      if (rawCountdowns.length === 0) {
+        await syncAllWidgetsFromApp({
+          countdown: { title: '', dateLabel: '', targetDateIso: '' },
+          countdowns: [],
+        });
+        return;
+      }
+
+      const countdownList: CountdownWidgetItem[] = rawCountdowns.map((item: any) => {
+        const targetIso = item.target_date || new Date().toISOString();
+        return {
+          id: String(item.id),
+          title: item.event_name || item.title || item.name || item.description || 'Countdown',
+          dateLabel: formatDateDMY(targetIso),
+          targetDateIso: targetIso,
+        };
+      });
+
+      let savedId: string | null = null;
+      try {
+        savedId = await AsyncStorage.getItem(SELECTED_WIDGET_COUNTDOWN_KEY);
+      } catch {}
+
+      const activeCountdown =
+        (savedId && countdownList.find((c) => c.id === savedId)) || countdownList[0];
+
+      await syncAllWidgetsFromApp({
+        countdown: {
+          title: activeCountdown.title,
+          dateLabel: activeCountdown.dateLabel,
+          targetDateIso: activeCountdown.targetDateIso,
+        },
+        countdowns: countdownList,
+      });
+    } catch {
+      // Non-fatal background widget sync
+    } finally {
+      inFlightCountdownSync = null;
+    }
+  })();
+
+  return inFlightCountdownSync;
 };
 
 export const initializeWidgetListeners = () => {
   ensureWidgetStateHydrated().then(async () => {
     await reconcileWidgetsToApp();
-    await pushSnapshotsToNativeWidgets();
+    await pushSnapshotsToNativeWidgets(undefined, 'all');
+    void refreshCountdownWidgetFromServer();
   });
 
   const appearanceSub = Appearance.addChangeListener(({ colorScheme }) => {
     const nextScheme: SystemColorScheme = colorScheme === 'light' ? 'light' : 'dark';
-    pushSnapshotsToNativeWidgets(nextScheme);
+    pushSnapshotsToNativeWidgets(nextScheme, 'all');
   });
 
   const appStateSub = AppState.addEventListener('change', async (nextState) => {
@@ -1228,11 +1381,14 @@ export const initializeWidgetListeners = () => {
       } catch {}
       // Read widget completions, habit toggles & Pomodoro taps FIRST before pushing app state!
       await reconcileWidgetsToApp(activeUid);
-      await pushSnapshotsToNativeWidgets();
+      await pushSnapshotsToNativeWidgets(undefined, 'all');
+      void refreshCountdownWidgetFromServer(activeUid);
       payloadListeners.forEach((cb) => cb());
     } else if (nextState === 'background' || nextState === 'inactive') {
       // When minimizing the app, schedule the live Pomodoro timeline so the widget keeps ticking!
-      await pushSnapshotsToNativeWidgets();
+      if (hydratedDomains.has('pomodoro')) {
+        await pushSnapshotsToNativeWidgets(undefined, ['pomodoro']);
+      }
     }
   });
 
@@ -1242,7 +1398,7 @@ export const initializeWidgetListeners = () => {
     if (expoWidgets?.addUserInteractionListener) {
       interactionSub = expoWidgets.addUserInteractionListener(async () => {
         await reconcileWidgetsToApp();
-        await pushSnapshotsToNativeWidgets();
+        await pushSnapshotsToNativeWidgets(undefined, 'all');
         payloadListeners.forEach((cb) => cb());
       });
     }
@@ -1262,8 +1418,19 @@ export const clearWidgetsOnSignOut = async () => {
     calendarEvents: [], upcomingCalendarEvents: [], countdown: { title: '', dateLabel: '', targetDateIso: '' },
     countdowns: [], pomodoro: { taskLabel: '', durationSeconds: 0, isRunning: false, updatedAtMs: Date.now() },
   };
-  const keys = [SELECTED_WIDGET_HABIT_KEY, SELECTED_WIDGET_COUNTDOWN_KEY, CALENDAR_EVENTS_STORAGE_KEY, POMODORO_SESSION_STORAGE_KEY, COMPLETED_FROM_WIDGET_KEY, HABIT_TOGGLES_FROM_WIDGET_KEY];
+  hydratedDomains.clear();
+  const keys = [
+    SELECTED_WIDGET_HABIT_KEY,
+    SELECTED_WIDGET_COUNTDOWN_KEY,
+    CALENDAR_EVENTS_STORAGE_KEY,
+    TODO_TASKS_STORAGE_KEY,
+    HABITS_WIDGET_STORAGE_KEY,
+    COUNTDOWNS_WIDGET_STORAGE_KEY,
+    POMODORO_SESSION_STORAGE_KEY,
+    COMPLETED_FROM_WIDGET_KEY,
+    HABIT_TOGGLES_FROM_WIDGET_KEY,
+  ];
   await Promise.all(keys.map((key) => AsyncStorage.removeItem(key).catch(() => {})));
-  await pushSnapshotsToNativeWidgets();
+  await pushSnapshotsToNativeWidgets(undefined, ['tasks', 'habits', 'countdowns', 'calendar', 'pomodoro']);
   payloadListeners.forEach((cb) => cb());
 };

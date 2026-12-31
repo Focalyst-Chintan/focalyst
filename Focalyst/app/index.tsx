@@ -38,7 +38,7 @@ export default function Index() {
   useEffect(() => {
     let redirected = false;
 
-    // Hard fail-safe: Never hang on the initial splash spinner longer than 9s
+    // Hard fail-safe: Never hang on the initial splash spinner longer than 16s (exceeds 15s coalesced refresh window)
     const fallbackTimer = setTimeout(async () => {
       if (!redirected) {
         redirected = true;
@@ -57,7 +57,7 @@ export default function Index() {
         setLoading(false);
         router.replace('/auth' as any);
       }
-    }, 9000);
+    }, 16000);
 
     async function checkAuth() {
       try {
@@ -77,20 +77,24 @@ export default function Index() {
           console.warn('[Index] Boot user check warning:', bootErr);
         }
 
-        // 2. Race getSession with an 8000ms timeout for slow Android networks / token refreshes
-        const sessionPromise = getCoalescedSession();
-        const timeoutPromise = new Promise<{ data: { session: null }; error: null }>((resolve) =>
-          setTimeout(() => resolve({ data: { session: null }, error: null }), 8000)
+        // 2. Share the single coalesced session/refresh call with UserContext (15s window > 12s resilientFetch)
+        const result = await getCoalescedSession();
+        const session = result.session ?? result.data?.session ?? null;
+        const isTransientOrTimedOut = Boolean(
+          result.timedOut || result.isTransientError || result.error
         );
 
-        const result = await Promise.race([sessionPromise, timeoutPromise]);
-        const session = result?.data?.session;
-
-        if (!session) await clearWidgetsOnSignOut();
+        // Only wipe widgets on a confirmed signed-out state (never on a slow refresh timeout or transient error)
+        if (!session && !isTransientOrTimedOut) {
+          await clearWidgetsOnSignOut();
+        }
 
         if (redirected) return;
 
-        let activeUser = session?.user ?? null;
+        // If cold-start token refresh timed out or hit a transient outage, fall back to cachedBootUser
+        // so UserContext can finish hydrating/refreshing in the background without kicking the user out.
+        let activeUser =
+          session?.user ?? (isTransientOrTimedOut && cachedBootUser?.id ? cachedBootUser : null);
         // getSession is the local persisted source of truth. Network validation via getUser
         // can fail during resume or token refresh and must not discard a valid local session.
 
@@ -102,7 +106,11 @@ export default function Index() {
           // Non-blocking onboarding check with timeout
           try {
             let onboardingDone: boolean | undefined = undefined;
-            if (userContextProfile?.id === activeUser.id && typeof userContextProfile.onboarding_done === 'boolean') {
+            if (
+              userContextProfile &&
+              userContextProfile.id === activeUser.id &&
+              typeof userContextProfile.onboarding_done === 'boolean'
+            ) {
               onboardingDone = userContextProfile.onboarding_done;
             } else if (cachedBootProfile?.id === activeUser.id && typeof cachedBootProfile.onboarding_done === 'boolean') {
               onboardingDone = cachedBootProfile.onboarding_done;

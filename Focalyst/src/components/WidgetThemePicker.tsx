@@ -91,17 +91,29 @@ export const WidgetThemePicker: React.FC = () => {
         if (!uid || cancelled) return;
 
         let rawCountdowns = queryCache.getSync<any[]>(`user:${uid}:countdowns`);
+        let fetchedFromServer = false;
         if (!rawCountdowns || rawCountdowns.length === 0) {
           try {
             const res = await apiFetch<{ countdowns: any[] }>('/api/countdowns?active=true');
-            if (res?.countdowns) {
+            if (Array.isArray(res?.countdowns)) {
               rawCountdowns = res.countdowns;
+              fetchedFromServer = true;
+              queryCache.setSync(`user:${uid}:countdowns`, rawCountdowns);
             }
           } catch {
             // ignore fetch error
           }
         }
-        if (cancelled || !rawCountdowns || rawCountdowns.length === 0) return;
+        if (cancelled || !rawCountdowns) return;
+        if (rawCountdowns.length === 0) {
+          if (fetchedFromServer) {
+            await syncAllWidgetsFromApp({
+              countdown: { title: '', dateLabel: '', targetDateIso: '' },
+              countdowns: [],
+            });
+          }
+          return;
+        }
 
         const countdownList: CountdownWidgetItem[] = rawCountdowns.map((item: any) => {
           const targetIso = item.target_date || new Date().toISOString();

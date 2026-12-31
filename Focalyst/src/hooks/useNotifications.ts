@@ -25,8 +25,20 @@ interface UseNotificationsReturn {
   expoPushToken: string | null;
   hasPermission: boolean;
   preferences: NotificationPreferences;
-  /** Schedule a local notification when a Pomodoro focus session ends */
-  schedulePomodoroAlert: (focusDurationSeconds: number) => Promise<string | null>;
+  /** Schedule a local notification when a Pomodoro focus or break phase ends */
+  schedulePomodoroAlert: (
+    durationSeconds: number,
+    options?: {
+      phase?: 'focus' | 'break';
+      focusMinutes?: number;
+      bypassPreferenceCheck?: boolean;
+    }
+  ) => Promise<string | null>;
+  /** Fire an immediate foreground completion notification with system sound */
+  triggerImmediateFocusCompleteNotification: (
+    phase?: 'focus' | 'break',
+    focusMinutes?: number
+  ) => Promise<void>;
   /** Schedule a local notification for a calendar event at a specific date/time */
   scheduleCalendarReminder: (title: string, triggerDate: Date) => Promise<string | null>;
   /** Schedule 3-stage local notifications (3 days, 24h, start) for a calendar reminder */
@@ -60,6 +72,34 @@ interface UseNotificationsReturn {
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
 const EAS_PROJECT_ID = '1ed8f19c-1e10-4ec1-a390-7c4d4c6211a3';
+export const FOCUS_COMPLETE_CHANNEL_ID = 'focus_complete_v1';
+
+export async function ensureFocusCompleteChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(FOCUS_COMPLETE_CHANNEL_ID, {
+      name: 'Focus Session Complete',
+      importance: Notifications.AndroidImportance.MAX,
+      sound: 'default',
+      enableVibrate: true,
+      vibrationPattern: [0, 250, 250, 250],
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    });
+  } catch (err) {
+    console.warn('[Notifications] Could not create focus_complete_v1 channel:', err);
+  }
+}
+
+async function ensureFocusNotificationPermission(): Promise<boolean> {
+  try {
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    if (existingStatus === 'granted') return true;
+    const { status } = await Notifications.requestPermissionsAsync();
+    return status === 'granted';
+  } catch {
+    return false;
+  }
+}
 
 // ─── Hook ──────────────────────────────────────────────────────────────────────
 
@@ -108,14 +148,15 @@ export function useNotifications(): UseNotificationsReturn {
 
       setHasPermission(true);
 
-      // Android-specific notification channel
+      // Android-specific notification channels
       if (Platform.OS === 'android') {
         await Notifications.setNotificationChannelAsync('default', {
           name: 'Default',
           importance: Notifications.AndroidImportance.HIGH,
           vibrationPattern: [0, 250, 250, 250],
-          lightColor: '#FF6B00',
+          lightColor: '#1951fc',
         });
+        await ensureFocusCompleteChannel();
       }
 
       // Check if running inside Expo Go (StoreClient) where push notifications require development build
@@ -203,30 +244,54 @@ export function useNotifications(): UseNotificationsReturn {
   // ── Scheduling helpers ────────────────────────────────────────────────────
 
   /**
-   * Schedule a Pomodoro completion alert.
+   * Schedule a Pomodoro focus or break completion alert at the exact end timestamp.
    * Returns the notification identifier (for cancellation), or null on failure.
    */
   const schedulePomodoroAlert = useCallback(
-    async (focusDurationSeconds: number): Promise<string | null> => {
-      if (!preferences.pomodoro_alerts_enabled) {
-
+    async (
+      durationSeconds: number,
+      options?: {
+        phase?: 'focus' | 'break';
+        focusMinutes?: number;
+        bypassPreferenceCheck?: boolean;
+      }
+    ): Promise<string | null> => {
+      if (!options?.bypassPreferenceCheck && !preferences.pomodoro_alerts_enabled) {
         return null;
       }
 
       try {
+        const permitted = await ensureFocusNotificationPermission();
+        if (!permitted) return null;
+
+        await ensureFocusCompleteChannel();
+        const safeSecs = Math.max(1, Math.round(durationSeconds));
+        const phase = options?.phase ?? 'focus';
+        const mins = options?.focusMinutes;
+
+        const isBreak = phase === 'break';
+        const title = isBreak ? 'Break complete' : 'Focus session complete';
+        const body = isBreak
+          ? 'Break ended — your next focus session has started.'
+          : mins && mins > 0
+          ? `Great work on your ${mins}-minute focus block. Time for a breather.`
+          : 'Nice work! Your focus block is done. Time for a breather.';
+        const type = isBreak ? 'break_complete' : 'focus_complete';
+
+        const triggerDate = new Date(Date.now() + safeSecs * 1000);
         const identifier = await Notifications.scheduleNotificationAsync({
           content: {
-            title: '🍅 Focus Session Complete!',
-            body: 'Focus session complete! Time to take a break.',
+            title,
+            body,
             sound: 'default',
+            data: { type },
           },
           trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-            seconds: focusDurationSeconds,
-            repeats: false,
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: triggerDate,
+            ...(Platform.OS === 'android' ? { channelId: FOCUS_COMPLETE_CHANNEL_ID } : {}),
           },
         });
-
 
         return identifier;
       } catch (err) {
@@ -235,6 +300,42 @@ export function useNotifications(): UseNotificationsReturn {
       }
     },
     [preferences.pomodoro_alerts_enabled]
+  );
+
+  /**
+   * Immediately present a single foreground completion notification with system sound.
+   */
+  const triggerImmediateFocusCompleteNotification = useCallback(
+    async (phase: 'focus' | 'break' = 'focus', focusMinutes?: number): Promise<void> => {
+      try {
+        const permitted = await ensureFocusNotificationPermission();
+        if (!permitted) return;
+
+        await ensureFocusCompleteChannel();
+        const isBreak = phase === 'break';
+        const title = isBreak ? 'Break complete' : 'Focus session complete';
+        const body = isBreak
+          ? 'Break ended — your next focus session has started.'
+          : focusMinutes && focusMinutes > 0
+          ? `Great work on your ${focusMinutes}-minute focus block. Time for a breather.`
+          : 'Nice work! Your focus block is done. Time for a breather.';
+        const type = isBreak ? 'break_complete' : 'focus_complete';
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title,
+            body,
+            sound: 'default',
+            data: { type },
+            ...(Platform.OS === 'android' ? { channelId: FOCUS_COMPLETE_CHANNEL_ID } : {}),
+          },
+          trigger: null,
+        });
+      } catch (err) {
+        console.warn('[Notifications] Error firing foreground focus alert:', err);
+      }
+    },
+    []
   );
 
   /**
@@ -564,6 +665,7 @@ export function useNotifications(): UseNotificationsReturn {
     hasPermission,
     preferences,
     schedulePomodoroAlert,
+    triggerImmediateFocusCompleteNotification,
     scheduleCalendarReminder,
     scheduleThreeStageCalendarNotifications,
     scheduleCountdownAlert,

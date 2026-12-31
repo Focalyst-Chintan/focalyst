@@ -60,13 +60,17 @@ import {
 
 // Configure how notifications are handled when app is in foreground
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
+  handleNotification: async (notification) => {
+    const notifType = notification?.request?.content?.data?.type;
+    const isTimerComplete = notifType === 'focus_complete' || notifType === 'break_complete';
+    return {
+      shouldShowAlert: true,
+      shouldPlaySound: isTimerComplete ? true : true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    };
+  },
 });
 
 export {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -14,6 +14,7 @@ import {
   Linking,
   Animated,
   LayoutRectangle,
+  AppState,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { StatusBar } from 'expo-status-bar';
@@ -25,7 +26,7 @@ import { getFirstName } from '../../src/utils/displayName';
 import TaskCard from '../../components/TaskCard';
 import HabitList from '../../components/plan/HabitList';
 import HabitForm from '../../components/plan/HabitForm';
-import TaskForm, { getLocalYYYYMMDD } from '../../components/plan/TaskForm';
+import TaskForm, { getLocalYYYYMMDD, normalizeYYYYMMDD } from '../../components/plan/TaskForm';
 import HabitMilestoneModal, { STREAK_MILESTONES } from '../../components/plan/HabitMilestoneModal';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -36,7 +37,7 @@ import {
   syncAllWidgetsFromApp,
 } from '../../src/services/widgetSync';
 import type { CalendarEventItem } from '../../src/widgets/types';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import {
   NestableScrollContainer,
   NestableDraggableFlatList,
@@ -247,23 +248,35 @@ export default function PlanTab() {
   const [userId, setUserId] = useState<string>(currentUserId);
 
   // Synchronous cache hydration: instantaneous 0ms display on tab switch
-  const cachedTasks = currentUserId ? (queryCache.getSync<any[]>(`user:${currentUserId}:tasks`) || []) : [];
+  const cachedTasks = (currentUserId ? (queryCache.getSync<any[]>(`user:${currentUserId}:tasks`) || []) : []).map(
+    (t) => ({ ...t, due_date: normalizeYYYYMMDD(t.due_date) })
+  );
   const [tasks, setTasks] = useState<any[]>(cachedTasks);
+  const hasLoadedTasksRef = useRef<boolean>(cachedTasks.length > 0);
   const [taskViewMode, setTaskViewMode] = useState<'due' | 'upcoming'>('due');
 
   const todayYYYYMMDD = getLocalYYYYMMDD();
 
   const dueTasks = useMemo(
-    () => tasks.filter((t) => !t.due_date || t.due_date <= todayYYYYMMDD),
+    () =>
+      tasks.filter((t) => {
+        const due = normalizeYYYYMMDD(t.due_date);
+        return !due || due <= todayYYYYMMDD;
+      }),
     [tasks, todayYYYYMMDD]
   );
 
   const upcomingTasks = useMemo(
     () =>
       tasks
-        .filter((t) => t.due_date && t.due_date > todayYYYYMMDD)
+        .filter((t) => {
+          const due = normalizeYYYYMMDD(t.due_date);
+          return !!due && due > todayYYYYMMDD;
+        })
         .sort((a, b) => {
-          if (a.due_date !== b.due_date) return a.due_date.localeCompare(b.due_date);
+          const dueA = normalizeYYYYMMDD(a.due_date) || '';
+          const dueB = normalizeYYYYMMDD(b.due_date) || '';
+          if (dueA !== dueB) return dueA.localeCompare(dueB);
           return (a.position ?? 0) - (b.position ?? 0);
         }),
     [tasks, todayYYYYMMDD]
@@ -273,6 +286,7 @@ export default function PlanTab() {
 
   // Sync To-Do list to Home Screen Widget (include incomplete tasks due through +14 days for midnight timeline)
   useEffect(() => {
+    if (!hasLoadedTasksRef.current) return;
     if (tasks) {
       const cutoff = new Date();
       cutoff.setDate(cutoff.getDate() + 14);
@@ -297,15 +311,16 @@ export default function PlanTab() {
       if (!completedIds || completedIds.length === 0) return;
       const idsSet = new Set(completedIds.map(String));
 
-      // Mark completed in Supabase for all uncompleted matching tasks
+      // Mark completed in Azure PostgreSQL for all uncompleted matching tasks
       try {
-        await supabase
-          .from('tasks')
-          .update({
-            is_completed: true,
-            completed_at: new Date().toISOString(),
-          })
-          .in('id', Array.from(idsSet));
+        await Promise.all(
+          Array.from(idsSet).map((id) =>
+            apiFetch('/api/tasks', {
+              method: 'PATCH',
+              body: JSON.stringify({ id, is_completed: true }),
+            })
+          )
+        );
         await clearWidgetCompletedTaskIds(completedIds);
       } catch (err) {
         console.warn('Error marking widget-completed tasks in DB:', err);
@@ -479,7 +494,11 @@ export default function PlanTab() {
   const fetchTasks = async (forceRefresh: boolean = false) => {
     const targetUid = currentUserId || userId;
     if (!targetUid) {
-      const guestTasks = queryCache.getSync<any[]>('user:guest:tasks') || [];
+      const guestTasks = (queryCache.getSync<any[]>('user:guest:tasks') || []).map((t) => ({
+        ...t,
+        due_date: normalizeYYYYMMDD(t.due_date),
+      }));
+      hasLoadedTasksRef.current = true;
       setTasks(guestTasks);
       setLoadingTasks(false);
       setLoading(false);
@@ -495,7 +514,10 @@ export default function PlanTab() {
         cacheKey,
         async () => {
           const { tasks: data } = await apiFetch<{ tasks: any[] }>('/api/tasks?status=open');
-          return data || [];
+          return (data || []).map((t: any) => ({
+            ...t,
+            due_date: normalizeYYYYMMDD(t.due_date),
+          }));
         },
         60_000,
         forceRefresh || queryCache.isStale(cacheKey)
@@ -503,12 +525,18 @@ export default function PlanTab() {
 
       if (freshTasks) {
         const seen = new Set<string>();
-        const unique = freshTasks.filter((t: any) => {
-          const idStr = String(t.id);
-          if (seen.has(idStr)) return false;
-          seen.add(idStr);
-          return true;
-        });
+        const unique = freshTasks
+          .filter((t: any) => {
+            const idStr = String(t.id);
+            if (seen.has(idStr)) return false;
+            seen.add(idStr);
+            return true;
+          })
+          .map((t: any) => ({
+            ...t,
+            due_date: normalizeYYYYMMDD(t.due_date),
+          }));
+        hasLoadedTasksRef.current = true;
         setTasks(unique);
       }
     } catch (e) {
@@ -572,7 +600,14 @@ export default function PlanTab() {
   };
 
   const deleteTask = async (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setTasks((prev) => {
+      const updated = prev.filter((t) => t.id !== id);
+      const targetUid = currentUserId || userId;
+      if (targetUid) {
+        queryCache.setSync(`user:${targetUid}:tasks`, updated);
+      }
+      return updated;
+    });
     try {
       await apiFetch(`/api/tasks?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch (e: any) {
@@ -620,6 +655,10 @@ export default function PlanTab() {
 
   const onDragEnd = ({ data }: { data: any[] }) => {
     setTasks(data);
+    const targetUid = currentUserId || userId;
+    if (targetUid) {
+      queryCache.setSync(`user:${targetUid}:tasks`, data);
+    }
     syncTaskOrder(data);
   };
 
@@ -795,36 +834,6 @@ export default function PlanTab() {
       if (data) {
         setAllUserReminders(data);
 
-        // Sync nearest future reminder / Audit countdown to CountdownWidget
-        try {
-          const nowMs = Date.now();
-          const validReminders = (data || []).map((r: any) => {
-            let dateStr = r.day;
-            if (r.start_time && String(r.start_time).includes(':')) {
-              const timePart = String(r.start_time).length === 5 ? `${r.start_time}:00` : r.start_time;
-              dateStr = `${r.day}T${timePart}`;
-            }
-            const tMs = new Date(dateStr).getTime();
-            return { ...r, targetMs: isNaN(tMs) ? 0 : tMs, dateStr };
-          });
-
-          const auditRem = validReminders.find((r: any) => 
-            (r.title && r.title.toLowerCase().includes('audit')) || 
-            (r.description && r.description.toLowerCase().includes('audit'))
-          );
-          const nextRem = auditRem || validReminders.filter((r: any) => r.targetMs > nowMs).sort((a: any, b: any) => a.targetMs - b.targetMs)[0];
-
-          if (nextRem) {
-            syncAllWidgetsFromApp({
-              countdown: {
-                title: nextRem.title || nextRem.description || 'Audit',
-                dateLabel: formatDateDMY(nextRem.dateStr),
-                targetDateIso: new Date(nextRem.targetMs || nextRem.dateStr).toISOString(),
-              },
-            });
-          }
-        } catch {}
-
         const selectedDate = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(selectedDay).padStart(2, '0')}`;
         const activeRems = data.filter((item: any) => doesReminderOccurOnDate(item, selectedDate));
         const mapped = activeRems.map((item: any) => ({
@@ -873,10 +882,12 @@ export default function PlanTab() {
             seen.add(idStr);
             return true;
           });
-          setTasks(unique);
+          hasLoadedTasksRef.current = true;
+        setTasks(unique);
         }
       });
       // Parallelize tasks and reminders fetch with Promise.all
+      lastPlanForegroundSyncRef.current = Date.now();
       Promise.all([
         fetchTasks(),
         fetchReminders(),
@@ -884,6 +895,47 @@ export default function PlanTab() {
       ]).catch((e) => console.warn('[PlanTab] Parallel fetch warning:', e));
     }
   }, [currentUserId]);
+
+  const lastPlanForegroundSyncRef = useRef<number>(0);
+  const isPlanSyncingRef = useRef<boolean>(false);
+
+  const refreshPlanCrossDevice = useCallback(async () => {
+    const activeUid = currentUserId || userId;
+    if (!activeUid || isPlanSyncingRef.current) return;
+    const now = Date.now();
+    if (now - lastPlanForegroundSyncRef.current < 5_000) return;
+
+    isPlanSyncingRef.current = true;
+    lastPlanForegroundSyncRef.current = now;
+    try {
+      const hasPendingOptimisticTaskToggles =
+        Object.keys(completionTimersRef.current || {}).length > 0;
+      await Promise.all([
+        hasPendingOptimisticTaskToggles ? Promise.resolve() : fetchTasks(true),
+        fetchReminders(),
+        fetchTodaysEventCount(),
+      ]);
+    } catch (e) {
+      console.warn('[PlanTab] Foreground cross-device sync warning:', e);
+    } finally {
+      isPlanSyncingRef.current = false;
+    }
+  }, [currentUserId, userId, selectedDay, currentMonth, currentYear]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshPlanCrossDevice();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshPlanCrossDevice]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshPlanCrossDevice();
+    }, [refreshPlanCrossDevice])
+  );
 
   useEffect(() => {
     async function checkSundayReport() {

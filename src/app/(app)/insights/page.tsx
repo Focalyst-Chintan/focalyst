@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
-import { createClient } from '@/lib/supabase'
 import { apiFetch } from '@/lib/api/client'
 import { useAuth } from '@/context/AuthContext'
 import { TasksCompletedCard } from '@/components/insights/TasksCompletedCard'
@@ -32,9 +31,37 @@ const DesktopInsightsView = dynamic(
   }
 )
 
+interface WebInsightsSummaryResponse {
+  user: {
+    plan: string
+    plan_expires_at: string | null
+    total_xp: number
+    current_level: number
+    current_title: string
+  }
+  focus: {
+    totalMinutes: number
+    isoThisWeekMinutes: number
+    isoPrevWeekMinutes: number
+  }
+  tasks: {
+    todayCompleted: number
+    todayTotal: number
+  }
+  habits: {
+    activeCount: number
+    items: Array<{
+      id: string
+      name: string
+      icon: string | null
+      current_streak: number
+      color: string | null
+    }>
+  }
+}
+
 export default function InsightsPage() {
     const isDesktop = useIsDesktop()
-    const supabase = createClient()
     const { user } = useAuth()
 
     const [loading, setLoading] = useState(true)
@@ -42,122 +69,71 @@ export default function InsightsPage() {
     const [isPaid, setIsPaid] = useState(false)
     const [completedTasks, setCompletedTasks] = useState(0)
     const [totalTasks, setTotalTasks] = useState(0)
-    const [totalFocusMinutes, setTotalFocusMinutes] = useState(0)
+    const [, setTotalFocusMinutes] = useState(0)
     const [productivityScore, setProductivityScore] = useState(0)
     const [habitsData, setHabitsData] = useState<any[]>([])
     const [formattedDate, setFormattedDate] = useState('')
-
     const [totalXP, setTotalXP] = useState(0)
 
     const fetchInsights = useCallback(async () => {
         if (!user) return
-        const userId = user.id
         const today = new Date()
         setFormattedDate(today.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
 
-        // 1. Fetch User Plan & XP
-        const { data: userData } = await supabase
-            .from('users')
-            .select('plan, total_xp')
-            .eq('id', userId)
-            .single()
-
-        const paid = userData?.plan !== 'free'
-        setIsPaid(paid)
-        setUserPlan(paid ? 'pro' : 'free')
-        setTotalXP(userData?.total_xp || 0)
-
-        // 2. Fetch Tasks (Pending + Completed Today)
-        const { data: pendingData } = await supabase
-            .from('tasks')
-            .select('id')
-            .eq('user_id', userId)
-            .eq('is_completed', false)
-
-        const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).toISOString()
-        const endOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999).toISOString()
-
-        const { data: completedTodayData } = await supabase
-            .from('tasks')
-            .select('id')
-            .eq('user_id', userId)
-            .eq('is_completed', true)
-            .gte('completed_at', startOfToday)
-            .lte('completed_at', endOfToday)
-
-        const pendingCount = pendingData?.length || 0
-        const completed = completedTodayData?.length || 0
-        const total = pendingCount + completed
-        setCompletedTasks(completed)
-        setTotalTasks(total)
-
-        // 3. Fetch focus totals using focus_daily_totals RPC (with fallback)
-        const { startOfWeek, endOfWeek } = getStartAndEndOfWeek(today)
-        const startOfWeekStr = localDateStr(startOfWeek)
-        const endOfWeekStr = localDateStr(endOfWeek)
-
-        const lastWeekStart = new Date(startOfWeek.getTime() - 7 * 24 * 60 * 60 * 1000)
-        const lastWeekStartStr = localDateStr(lastWeekStart)
-        const lastWeekEndStr = startOfWeekStr
-
-        let allDailyTotals: Array<{ day: string; minutes: number }> = []
+        const todayStr = localDateStr(today)
+        const { startOfWeek } = getStartAndEndOfWeek(today)
+        const weekStartStr = localDateStr(startOfWeek)
+        const monthStartStr = `${todayStr.slice(0, 7)}-01`
+        const tzOffsetMinutes = today.getTimezoneOffset()
 
         try {
-            const { sessions } = await apiFetch<{ sessions: Array<{ focus_minutes?: number; started_at?: string; completed_at?: string; was_completed?: boolean }> }>(
-                `/api/focus-sessions?gte=${encodeURIComponent(`${lastWeekStartStr}T00:00:00.000Z`)}`
+            const summary = await apiFetch<WebInsightsSummaryResponse>(
+                `/api/insights?today=${encodeURIComponent(todayStr)}&weekStart=${encodeURIComponent(weekStartStr)}&monthStart=${encodeURIComponent(monthStartStr)}&tzOffsetMinutes=${encodeURIComponent(String(tzOffsetMinutes))}`
             )
-            const byDay = new Map<string, number>()
-            for (const s of sessions || []) {
-                if (s.was_completed === false) continue
-                const ts = s.completed_at || s.started_at
-                if (!ts) continue
-                const day = localDateStr(new Date(ts))
-                if (day >= lastWeekStartStr && day <= endOfWeekStr) {
-                    byDay.set(day, (byDay.get(day) || 0) + (Number(s.focus_minutes) || 0))
-                }
-            }
-            allDailyTotals = Array.from(byDay.entries()).map(([day, minutes]) => ({ day, minutes }))
-        } catch {
-            allDailyTotals = []
+
+            const rawPlan = summary.user?.plan || 'free'
+            const expiresAt = summary.user?.plan_expires_at
+            const paid =
+                rawPlan !== 'free' &&
+                (!expiresAt || new Date(expiresAt).getTime() > Date.now())
+
+            setIsPaid(paid)
+            setUserPlan(paid ? 'pro' : 'free')
+            setTotalXP(summary.user?.total_xp || 0)
+
+            const completed = summary.tasks?.todayCompleted || 0
+            const total = summary.tasks?.todayTotal || 0
+            setCompletedTasks(completed)
+            setTotalTasks(total)
+
+            const currentFocusMinutes = summary.focus?.isoThisWeekMinutes || 0
+            const prevFocusMinutes = summary.focus?.isoPrevWeekMinutes || 0
+            setTotalFocusMinutes(currentFocusMinutes + prevFocusMinutes)
+
+            const habits = summary.habits?.items || []
+            setHabitsData(habits)
+
+            const activeHabitsCount = habits.length
+            const totalStreaksSum = habits.reduce(
+                (acc: number, habit: any) => acc + (Number(habit.current_streak) || 0),
+                0
+            )
+
+            const score = calculateProductivityScore(
+                completed,
+                total,
+                totalStreaksSum,
+                activeHabitsCount,
+                currentFocusMinutes,
+                prevFocusMinutes
+            )
+            setProductivityScore(score)
+        } catch (err) {
+            console.error('[InsightsPage] Failed to fetch Azure insights summary:', err)
+        } finally {
+            setLoading(false)
         }
-
-        // Calculate focus time within window
-        const totalMin = allDailyTotals.reduce((acc, a) => acc + (a.minutes || 0), 0)
-        setTotalFocusMinutes(totalMin)
-
-        // current week vs previous week
-        const currentFocusMinutes = allDailyTotals
-            .filter((a) => a.day >= startOfWeekStr && a.day <= endOfWeekStr)
-            .reduce((acc, curr) => acc + (curr.minutes || 0), 0)
-        const prevFocusMinutes = allDailyTotals
-            .filter((a) => a.day >= lastWeekStartStr && a.day < lastWeekEndStr)
-            .reduce((acc, curr) => acc + (curr.minutes || 0), 0)
-
-        // 4. Fetch Active Habits (Streaks)
-        const { data: habits } = await supabase
-            .from('habits')
-            .select('id, name, icon, current_streak, color')
-            .eq('user_id', userId)
-            .eq('is_active', true)
-            .order('position')
-
-        setHabitsData(habits || [])
-
-        const activeHabitsCount = habits?.length || 0
-        const totalStreaksSum = habits?.reduce((acc: number, habit: any) => acc + habit.current_streak, 0) || 0
-
-        // 5. Calculate Productivity Score
-        const score = calculateProductivityScore(
-            completed,
-            total,
-            totalStreaksSum,
-            activeHabitsCount,
-            currentFocusMinutes,
-            prevFocusMinutes
-        )
-        setProductivityScore(score)
-        setLoading(false)
-    }, [supabase, user])
+    }, [user])
 
     useEffect(() => {
         fetchInsights()

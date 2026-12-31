@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { apiFetch } from '../services/apiClient';
 import { isProPlan } from './plan';
 
 export interface Level {
@@ -6,6 +6,63 @@ export interface Level {
   name: string;
   minHours: number;
   icon: string;
+}
+
+export interface MobileInsightsApiResponse {
+  today: string;
+  weekStart: string;
+  weekEnd: string;
+  monthStart: string;
+  monthEnd: string;
+  user: {
+    plan: string;
+    plan_expires_at: string | null;
+    total_xp: number;
+    current_level: number;
+    current_title: string;
+  };
+  focus: {
+    totalMinutes: number;
+    totalHours: number;
+    thisWeekMinutes: number;
+    prevWeekMinutes: number;
+    isoThisWeekMinutes: number;
+    isoPrevWeekMinutes: number;
+    dailyActivity: Array<{
+      date: string;
+      focus_time_minutes: number;
+      break_time_minutes: number;
+    }>;
+  };
+  tasks: {
+    completed: number;
+    total: number;
+    todayCompleted: number;
+    todayTotal: number;
+    pendingCount: number;
+    lastWeekCompleted: number;
+    lastWeekTotal: number;
+  };
+  habits: {
+    activeCount: number;
+    weeklyCompleted: number;
+    weeklyTotal: number;
+    lastWeekCompleted: number;
+    items: Array<{
+      id: string;
+      name: string;
+      icon: string | null;
+      color: string | null;
+      current_streak: number;
+      longest_streak: number;
+      frequency: string | null;
+      custom_days: number[] | null;
+      position: number | null;
+      total_days: number;
+      this_week_days: number;
+      last_week_days: number;
+    }>;
+  };
 }
 
 export const FOCUS_LEVELS: Level[] = [
@@ -25,6 +82,49 @@ export const FOCUS_LEVELS: Level[] = [
   { level: 14, name: 'Legend', minHours: 750, icon: 'sparkles' },
   { level: 15, name: 'Limitless', minHours: 1000, icon: 'infinite' },
 ];
+
+const INSIGHTS_HARD_TIMEOUT_MS = 10_000;
+
+function formatLocalYMD(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Fetches the unified Azure PostgreSQL Insights summary with a hard 10s timeout.
+ */
+export async function fetchInsightsSummary(params?: {
+  today?: string;
+  weekStart?: string;
+  monthStart?: string;
+  tzOffsetMinutes?: number;
+  timeoutMs?: number;
+}): Promise<MobileInsightsApiResponse> {
+  const now = new Date();
+  const today = params?.today || formatLocalYMD(now);
+  const startOfWeekDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  const weekStart = params?.weekStart || formatLocalYMD(startOfWeekDate);
+  const monthStart = params?.monthStart || `${today.slice(0, 7)}-01`;
+  const tzOffsetMinutes = params?.tzOffsetMinutes ?? now.getTimezoneOffset();
+  const timeoutMs = params?.timeoutMs ?? INSIGHTS_HARD_TIMEOUT_MS;
+
+  const qs =
+    `today=${encodeURIComponent(today)}` +
+    `&weekStart=${encodeURIComponent(weekStart)}` +
+    `&monthStart=${encodeURIComponent(monthStart)}` +
+    `&tzOffsetMinutes=${encodeURIComponent(String(tzOffsetMinutes))}`;
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      apiFetch<MobileInsightsApiResponse>(`/api/insights?${qs}`, { timeoutMs }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Insights request timed out after 10s')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * Gets the user's level based on total hours focused.
@@ -66,19 +166,12 @@ export function getCurrentLevel(totalHours: number) {
 export function getLastWeekRange() {
   const now = new Date();
   const currentDay = now.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-  
-  // Calculate days to subtract to reach the current week's Monday
+
   const daysToMonday = currentDay === 0 ? 6 : currentDay - 1;
-  
-  // Construct current week's Monday 00:00:00 in local timezone
   const currentMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysToMonday, 0, 0, 0, 0);
-  
-  // Last week's Monday is 7 days prior
   const lastMonday = new Date(currentMonday.getTime() - 7 * 24 * 60 * 60 * 1000);
-  
-  // Last week's Sunday is 6 days after last week's Monday at 23:59:59.999
   const lastSunday = new Date(lastMonday.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
-  
+
   return {
     start: lastMonday.toISOString(),
     end: lastSunday.toISOString(),
@@ -107,9 +200,9 @@ export function calculateProductivityScore(
   const focusPoints = Math.min((weeklyFocusHours / 20) * 40, 40);
   const taskPoints = tasksTotal > 0 ? (tasksCompleted / tasksTotal) * 30 : 0;
   const habitPoints = habitsTotal > 0 ? (habitsCompleted / habitsTotal) * 30 : 0;
-  
+
   const score = Math.round(focusPoints + taskPoints + habitPoints);
-  
+
   return {
     score: Math.max(0, Math.min(100, score)),
     focusPoints,
@@ -119,61 +212,12 @@ export function calculateProductivityScore(
 }
 
 /**
- * Fetches the user's total focus minutes from profiles/users table, or sums sessions as fallback.
- * Returns total hours.
+ * Fetches the user's total focus hours from Azure PostgreSQL /api/insights.
  */
-export async function fetchTotalFocusHours(userId: string): Promise<number> {
+export async function fetchTotalFocusHours(_userId: string): Promise<number> {
   try {
-    // Precise calculation from daily_focus_activity
-    const { data: dailyActivity, error: dailyErr } = await supabase
-      .from('daily_focus_activity')
-      .select('focus_time_minutes')
-      .eq('user_id', userId);
-      
-    if (!dailyErr && dailyActivity && dailyActivity.length > 0) {
-      const total_minutes = dailyActivity.reduce((acc, a) => acc + (a.focus_time_minutes || 0), 0);
-      const total_hours_decimal = total_minutes / 60;
-      return total_hours_decimal;
-    }
-
-    // Fallbacks
-    // 1. Try profiles table
-    const { data: profileData, error: profileErr } = await supabase
-      .from('profiles')
-      .select('total_focus_minutes')
-      .eq('id', userId)
-      .single();
-      
-    if (!profileErr && profileData && typeof profileData.total_focus_minutes === 'number') {
-      return profileData.total_focus_minutes / 60;
-    }
-    
-    // 2. Try users table
-    const { data: userData, error: userErr } = await supabase
-      .from('users')
-      .select('total_focus_minutes')
-      .eq('id', userId)
-      .single();
-      
-    if (!userErr && userData && typeof userData.total_focus_minutes === 'number') {
-      return userData.total_focus_minutes / 60;
-    }
-    
-    // 3. Fallback: Aggregate all focus time from pomodoro_sessions
-    const { data: pomoSessions, error: pomoErr } = await supabase
-      .from('pomodoro_sessions')
-      .select('focus_minutes, sets_completed')
-      .eq('user_id', userId);
-      
-    if (!pomoErr && pomoSessions) {
-      const mins = pomoSessions.reduce((acc, s) => {
-        const sets = (s.sets_completed && s.sets_completed > 0) ? s.sets_completed : 1;
-        return acc + ((s.focus_minutes || 0) * sets);
-      }, 0);
-      return mins / 60;
-    }
-    
-    return 0;
+    const summary = await fetchInsightsSummary();
+    return Number(summary.focus?.totalHours) || 0;
   } catch (err) {
     console.error('Error fetching total focus hours:', err);
     return 0;
@@ -181,20 +225,13 @@ export async function fetchTotalFocusHours(userId: string): Promise<number> {
 }
 
 /**
- * Fetches user subscription plan details.
+ * Fetches user subscription plan details from Azure PostgreSQL /api/insights.
  */
-export async function fetchUserPlan(userId: string): Promise<'free' | 'pro'> {
+export async function fetchUserPlan(_userId: string): Promise<'free' | 'pro'> {
   try {
-    const { data: userData, error: userErr } = await supabase
-      .from('users')
-      .select('plan, plan_expires_at')
-      .eq('id', userId)
-      .single();
-      
-    if (!userErr && userData) {
-      if (isProPlan(userData.plan, userData.plan_expires_at)) {
-        return 'pro';
-      }
+    const summary = await fetchInsightsSummary();
+    if (isProPlan(summary.user?.plan, summary.user?.plan_expires_at)) {
+      return 'pro';
     }
     return 'free';
   } catch {
@@ -203,107 +240,20 @@ export async function fetchUserPlan(userId: string): Promise<'free' | 'pro'> {
 }
 
 /**
- * Aggregates calendar week stats using Promise.all Supabase queries with strict error handling.
+ * Aggregates calendar week stats from Azure PostgreSQL /api/insights.
  */
-export async function fetchWeeklyData(userId: string) {
-  const { start, end } = getLastWeekRange();
-  
+export async function fetchWeeklyData(_userId: string) {
   try {
-    const [focusRes, tasksRes, logsRes, habitsRes] = await Promise.all([
-      // A. Fetch focus time
-      (async () => {
-        try {
-          const { data, error } = await supabase
-            .from('focus_sessions')
-            .select('duration_minutes')
-            .eq('user_id', userId)
-            .gte('created_at', start)
-            .lte('created_at', end);
-          if (error) throw error;
-          return data || [];
-        } catch {
-          // Fallback to pomodoro_sessions
-          const { data, error } = await supabase
-            .from('pomodoro_sessions')
-            .select('focus_minutes, sets_completed')
-            .eq('user_id', userId)
-            .gte('completed_at', start)
-            .lte('completed_at', end);
-          if (error) return [];
-          return (data || []).map(s => {
-            const sets = (s.sets_completed && s.sets_completed > 0) ? s.sets_completed : 1;
-            return { duration_minutes: (s.focus_minutes || 0) * sets };
-          });
-        }
-      })(),
-
-      // B. Fetch tasks completed vs total
-      (async () => {
-        try {
-          const { data, error } = await supabase
-            .from('tasks')
-            .select('id, status')
-            .eq('user_id', userId)
-            .gte('created_at', start)
-            .lte('created_at', end);
-          if (error) throw error;
-          return data || [];
-        } catch {
-          // Fallback to standard tasks select is_completed
-          const { data, error } = await supabase
-            .from('tasks')
-            .select('id, is_completed')
-            .eq('user_id', userId);
-          if (error) return [];
-          return (data || []).map(t => ({ id: t.id, status: t.is_completed ? 'completed' : 'pending' }));
-        }
-      })(),
-
-      // C. Fetch completed habit logs in this range
-      supabase
-        .from('habit_logs')
-        .select('id')
-        .eq('user_id', userId)
-        .gte('completed_date', start.split('T')[0])
-        .lte('completed_date', end.split('T')[0])
-        .then(res => {
-          if (res.error) return [];
-          return res.data;
-        }),
-
-      // D. Fetch total active habits count to determine scheduled habit logs
-      supabase
-        .from('habits')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .then(res => {
-          if (res.error) return [];
-          return res.data;
-        })
-    ]);
-
-    // Aggregate Focus Minutes
-    const weeklyFocusMinutes = focusRes.reduce((acc: number, f: any) => acc + (f.duration_minutes || 0), 0);
-
-    // Aggregate Tasks
-    const tasksTotal = tasksRes.length;
-    const tasksCompleted = tasksRes.filter((t: any) => t.status === 'completed' || t.status === 'done' || t.is_completed === true).length;
-
-    // Aggregate Habits
-    const activeHabitsCount = habitsRes.length;
-    const habitsTotal = Math.max(1, activeHabitsCount * 7); // total scheduled in a week (7 days per habit)
-    const habitsCompleted = logsRes.length;
-
+    const summary = await fetchInsightsSummary();
     return {
-      weeklyFocusMinutes,
-      tasksCompleted,
-      tasksTotal,
-      habitsCompleted,
-      habitsTotal,
+      weeklyFocusMinutes: Number(summary.focus?.thisWeekMinutes) || 0,
+      tasksCompleted: Number(summary.tasks?.completed) || 0,
+      tasksTotal: Number(summary.tasks?.total) || 0,
+      habitsCompleted: Number(summary.habits?.weeklyCompleted) || 0,
+      habitsTotal: Number(summary.habits?.weeklyTotal) || 1,
     };
   } catch (err) {
-    console.error('Error in Promise.all weekly fetch block:', err);
+    console.error('Error fetching weekly insights data:', err);
     return {
       weeklyFocusMinutes: 0,
       tasksCompleted: 0,

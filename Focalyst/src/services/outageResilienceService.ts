@@ -2,6 +2,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { coalescedRefreshSession } from '../utils/supabase';
+import { apiFetch } from './apiClient';
 
 const CACHE_PREFIX = '@focalyst_cache_';
 const QUEUE_STORAGE_KEY = '@focalyst_offline_queue_v1';
@@ -27,10 +28,12 @@ export interface RemoteOutageConfig {
 export interface QueuedMutation {
   id: string;
   table: string;
-  action: 'insert' | 'upsert' | 'update' | 'delete';
+  action: 'insert' | 'upsert' | 'update' | 'delete' | 'api';
   payload: any;
   matchColumn?: string;
   matchValue?: any;
+  apiPath?: string;
+  apiMethod?: 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   createdAt: string;
 }
 
@@ -251,7 +254,7 @@ export async function initOutageResilience(supabaseClient: any) {
       }
 
       clearOfflineDebounce();
-      if (currentState.isOffline) {
+      if (currentState.isOffline || currentState.pendingSyncCount > 0) {
         setOfflineState(false);
         void checkBackendHealthAndSync();
       }
@@ -557,9 +560,63 @@ export async function mutateWithOfflineQueue(
   return { queuedOffline: true };
 }
 
+export function isRetryableMutationError(error: any): boolean {
+  if (!error) return false;
+  if (typeof error.status === 'number') {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return (
+    error?.name === 'AbortError' ||
+    /network|fetch|timeout|timed out|abort|econnreset|enotfound|offline|unavailable/i.test(
+      `${error?.name ?? ''} ${error?.message ?? ''}`
+    )
+  );
+}
+
+export async function enqueueApiMutationForRetry(opts: {
+  path: string;
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  body?: any;
+  label?: string;
+}): Promise<void> {
+  try {
+    const rawQueue = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
+    const queue: QueuedMutation[] = rawQueue ? JSON.parse(rawQueue) : [];
+    queue.push({
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      table: opts.label || opts.path,
+      action: 'api',
+      apiPath: opts.path,
+      apiMethod: opts.method,
+      payload: opts.body,
+      createdAt: new Date().toISOString(),
+    });
+    await AsyncStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
+    currentState.pendingSyncCount = queue.length;
+    notifyListeners();
+  } catch (e) {
+    console.warn('[OutageResilience] Failed to enqueue API mutation for retry:', e);
+  }
+}
+
 async function executeSingleMutation(
   item: Omit<QueuedMutation, 'id' | 'createdAt'>
 ) {
+  if (item.action === 'api' && item.apiPath) {
+    await apiFetch(item.apiPath, {
+      method: item.apiMethod || 'POST',
+      ...(item.payload !== undefined
+        ? {
+            body:
+              typeof item.payload === 'string'
+                ? item.payload
+                : JSON.stringify(item.payload),
+          }
+        : {}),
+    });
+    return;
+  }
+
   if (!supabaseClientRef) throw new Error('Supabase client not initialized');
   const tableRef = supabaseClientRef.from(item.table);
 
@@ -582,8 +639,6 @@ async function executeSingleMutation(
 }
 
 export async function flushOfflineMutationQueue(): Promise<void> {
-  if (!supabaseClientRef) return;
-
   try {
     const rawQueue = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
     const queue: QueuedMutation[] = rawQueue ? JSON.parse(rawQueue) : [];
@@ -591,9 +646,18 @@ export async function flushOfflineMutationQueue(): Promise<void> {
 
     const remaining: QueuedMutation[] = [];
     for (const item of queue) {
+      if (item.action !== 'api' && !supabaseClientRef) {
+        remaining.push(item);
+        continue;
+      }
       try {
         await executeSingleMutation(item);
-      } catch {
+      } catch (err: any) {
+        // Drop non-retryable 4xx validation errors (except 401/408/429) so queue cannot wedge
+        const status = typeof err?.status === 'number' ? err.status : undefined;
+        if (status && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) {
+          continue;
+        }
         remaining.push(item);
       }
     }

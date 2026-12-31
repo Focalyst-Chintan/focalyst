@@ -9,6 +9,11 @@ import { useAuth } from '@/context/AuthContext'
 import { localDateStr } from '@/lib/utils/date'
 import { Maximize2, Minimize2, Pause, Play, Square, ArrowLeft } from 'lucide-react'
 import { Ring } from '@/components/mobile/ui'
+import {
+    unlockFocusChimeAudio,
+    playFocusCompleteChime,
+    playBreakCompleteChime,
+} from '@/lib/focus/focusChime'
 
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 
@@ -240,6 +245,7 @@ function TimerContent() {
     // Handle end of single phase
     const handleTimeUp = useCallback(async () => {
         if (mode === 'FOCUS') {
+            playFocusCompleteChime()
             // Save this completed focus set incrementally
             await recordFocusActivityToSupabase(focusMins, 0)
             lastSavedElapsedSecsRef.current = 0
@@ -252,6 +258,7 @@ function TimerContent() {
                 handleSessionCompletion()
             }
         } else if (mode === 'BREAK') {
+            playBreakCompleteChime()
             // Save this completed break set incrementally
             await recordFocusActivityToSupabase(0, breakMins)
             lastSavedElapsedSecsRef.current = 0
@@ -280,6 +287,7 @@ function TimerContent() {
             setIsActive(false)
         } else {
             // Resuming
+            unlockFocusChimeAudio()
             const now = Date.now()
             setEndsAt(now + pausedTimeLeft * 1000)
             setIsActive(true)

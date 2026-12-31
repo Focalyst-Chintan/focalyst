@@ -12,7 +12,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { supabase } from '../../src/utils/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -21,10 +20,8 @@ import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useUser } from '../../src/utils/UserContext';
 import { useTranslation } from 'react-i18next';
 import {
-  fetchWeeklyData,
-  fetchUserPlan,
   calculateProductivityScore,
-  fetchTotalFocusHours,
+  fetchInsightsSummary,
 } from '../../src/utils/analytics';
 import { LEVEL_BENCHMARKS, LevelBenchmark } from '../../src/utils/xpService';
 import { syncLevelBadges, syncStreakBadges } from '../../src/utils/badgeMilestones';
@@ -64,13 +61,18 @@ export default function InsightsTab() {
   const isPro = !!profile?.isPro && (!user?.id || profile.id === user.id);
   const lastProfileRefresh = useRef(0);
 
-  // Compute today's date key for SWR cache lookup
+  // Compute today's date key for SWR cache lookup (plus stable 'latest' fallback across midnight)
   const now = new Date();
   const todayKeyStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const cacheKey = currentUserId ? `user:${currentUserId}:insights:${todayKeyStr}` : '';
-  const cachedData = cacheKey ? queryCache.getSync<any>(cacheKey) : null;
+  const latestCacheKey = currentUserId ? `user:${currentUserId}:insights:latest` : '';
+  const cachedData =
+    (cacheKey ? queryCache.getSync<any>(cacheKey) : null) ||
+    (latestCacheKey ? queryCache.getSync<any>(latestCacheKey) : null);
 
   const [loading, setLoading] = useState(!cachedData);
+  const [hasResolvedData, setHasResolvedData] = useState(Boolean(cachedData));
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(currentUserId);
   const isFetchingRef = useRef(false);
   const scrollRef = useRef<ScrollView>(null);
@@ -249,98 +251,94 @@ export default function InsightsTab() {
     return () => clearTimeout(id);
   }, [params?.section]);
 
-  // Load and refresh insights with queryCache & strict date bounds
+  // Load and refresh insights with queryCache, Azure /api/insights & strict 10s timeout
+  const applyInsightsResult = (result: any) => {
+    if (!result || !isMountedRef.current) return;
+    setTotalXP(result.fetchedXP);
+    setCurrentLevel(result.fetchedLevel);
+    setCurrentTitle(result.fetchedTitle);
+    setTotalFocusHoursState(result.fetchedTotalFocusHours);
+    setTasksCompleted(result.weeklyTasksCompleted);
+    setTasksTotal(result.weeklyTasksTotal);
+    habitsCompletedSet(result.weeklyHabitsCompleted);
+    habitsTotalSet(result.weeklyHabitsTotal);
+    setActiveHabits(result.mappedHabits);
+    setChartData(result.weeklyChart);
+    setMonthlyChartData(result.monthlyChart);
+    setTotalWeeklyMinutes(result.sumWeeklyMinutes);
+    setHasResolvedData(true);
+  };
+
   const fetchInsights = async (forceRefresh: boolean = false) => {
     if (forceRefresh) {
       void checkWrappedAvailability();
     }
     const uid = currentUserId || userId;
-    if (!uid) return;
+    if (!uid) {
+      if (isMountedRef.current) setLoading(false);
+      return;
+    }
+
+    const activeCacheKey = `user:${uid}:insights:${todayKeyStr}`;
+    const fallbackLatestKey = `user:${uid}:insights:latest`;
 
     try {
-      if (isMountedRef.current) setUserId(uid);
-      if (!queryCache.getSync(`user:${uid}:insights:${todayKeyStr}`)) {
-        if (isMountedRef.current) setLoading(true);
+      if (isMountedRef.current) {
+        setUserId(uid);
+        setLoadError(null);
       }
 
-      const activeCacheKey = `user:${uid}:insights:${todayKeyStr}`;
+      // Immediately render any on-device stale snapshot so skeleton never blocks when cache exists
+      let warmSnapshot =
+        queryCache.getSync<any>(activeCacheKey) || queryCache.getSync<any>(fallbackLatestKey);
+      if (!warmSnapshot) {
+        warmSnapshot =
+          (await queryCache.getOrHydrate<any>(activeCacheKey)) ||
+          (await queryCache.getOrHydrate<any>(fallbackLatestKey));
+      }
+
+      if (warmSnapshot) {
+        applyInsightsResult(warmSnapshot);
+        if (isMountedRef.current) setLoading(false);
+      } else if (!hasResolvedData) {
+        if (isMountedRef.current) setLoading(true);
+      }
 
       const cachedResult = await queryCache.fetchWithCache(
         activeCacheKey,
         async () => {
-          // Today's date in local YYYY-MM-DD
           const localNow = new Date();
           const todayYear = localNow.getFullYear();
-          const todayMonth = String(localNow.getMonth() + 1).padStart(2, '0');
           const todayStr = formatLocalYMD(localNow);
-
-          // Strict Date Boundaries for daily_focus_activity
+          const todayMonth = String(localNow.getMonth() + 1).padStart(2, '0');
           const startOfMonthStr = `${todayYear}-${todayMonth}-01`;
           const currentDayOfWeek = localNow.getDay(); // 0 = Sun .. 6 = Sat
-          const startOfWeek = new Date(localNow.getFullYear(), localNow.getMonth(), localNow.getDate() - currentDayOfWeek);
+          const startOfWeek = new Date(
+            localNow.getFullYear(),
+            localNow.getMonth(),
+            localNow.getDate() - currentDayOfWeek
+          );
           const startOfWeekStr = formatLocalYMD(startOfWeek);
-          const earliestBoundStr = startOfMonthStr < startOfWeekStr ? startOfMonthStr : startOfWeekStr;
-          const yearAgo = new Date(localNow.getFullYear(), localNow.getMonth(), localNow.getDate() - 365);
-          const yearAgoStr = formatLocalYMD(yearAgo);
 
-          // Parallelize all queries concurrently via a single Promise.all block
-          const [xpRes, totalHoursRaw, weeklyData, habitsRes, logsRes, dailyActivityRes] = await Promise.all([
-            !profile
-              ? supabase
-                  .from('users')
-                  .select('total_xp, current_level, current_title')
-                  .eq('id', uid)
-                  .maybeSingle()
-              : Promise.resolve({ data: null }),
-            fetchTotalFocusHours(uid).catch((err) => {
-              console.warn('Error fetching total focus hours:', err);
-              return 0;
-            }),
-            fetchWeeklyData(uid),
-            supabase
-              .from('habits')
-              .select('id, name, icon, color, current_streak')
-              .eq('user_id', uid)
-              .eq('is_active', true),
-            supabase
-              .from('habit_logs')
-              .select('habit_id')
-              .eq('user_id', uid)
-              .gte('completed_date', yearAgoStr),
-            supabase
-              .from('daily_focus_activity')
-              .select('focus_time_minutes, break_time_minutes, date')
-              .eq('user_id', uid)
-              .gte('date', earliestBoundStr)
-              .lte('date', todayStr),
-          ]);
-
-          // XP data
-          let fetchedXP = profile?.total_xp ?? 0;
-          let fetchedLevel = profile?.current_level ?? 1;
-          let fetchedTitle = profile?.current_title ?? 'Ignition';
-          if (!profile && xpRes?.data) {
-            fetchedXP = (xpRes.data as any).total_xp || 0;
-            fetchedLevel = (xpRes.data as any).current_level || 1;
-            fetchedTitle = (xpRes.data as any).current_title || 'Ignition';
-          }
-
-          const fetchedTotalFocusHours = parseFloat(String(totalHoursRaw)) || 0;
-
-          // Habit completion counts
-          const habitsList = habitsRes?.data || [];
-          const logData = logsRes?.data || [];
-          const completionsCountMap: Record<string, number> = {};
-          logData.forEach((log: any) => {
-            completionsCountMap[log.habit_id] = (completionsCountMap[log.habit_id] || 0) + 1;
+          const summary = await fetchInsightsSummary({
+            today: todayStr,
+            weekStart: startOfWeekStr,
+            monthStart: startOfMonthStr,
+            tzOffsetMinutes: localNow.getTimezoneOffset(),
+            timeoutMs: 10_000,
           });
 
-          const mappedHabits = habitsList.map((h: any) => ({
+          const fetchedXP = profile?.total_xp ?? summary.user?.total_xp ?? 0;
+          const fetchedLevel = profile?.current_level ?? summary.user?.current_level ?? 1;
+          const fetchedTitle = profile?.current_title ?? summary.user?.current_title ?? 'Ignition';
+          const fetchedTotalFocusHours = Number(summary.focus?.totalHours) || 0;
+
+          const mappedHabits = (summary.habits?.items || []).map((h) => ({
             ...h,
-            total_days: completionsCountMap[h.id] || 0,
+            total_days: Number(h.total_days) || 0,
           }));
 
-          const focusRows = dailyActivityRes?.data || [];
+          const focusRows = summary.focus?.dailyActivity || [];
 
           // ─── Weekly 7-Day Chart Generation (Sun -> Sat with Strict Local Date Matching) ───
           const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -405,10 +403,10 @@ export default function InsightsTab() {
             fetchedLevel,
             fetchedTitle,
             fetchedTotalFocusHours,
-            weeklyTasksCompleted: weeklyData.tasksCompleted,
-            weeklyTasksTotal: weeklyData.tasksTotal,
-            weeklyHabitsCompleted: weeklyData.habitsCompleted,
-            weeklyHabitsTotal: weeklyData.habitsTotal,
+            weeklyTasksCompleted: Number(summary.tasks?.completed) || 0,
+            weeklyTasksTotal: Number(summary.tasks?.total) || 0,
+            weeklyHabitsCompleted: Number(summary.habits?.weeklyCompleted) || 0,
+            weeklyHabitsTotal: Number(summary.habits?.weeklyTotal) || 1,
             mappedHabits,
             weeklyChart: tempWeeklyChart,
             monthlyChart: tempMonthlyChart,
@@ -419,20 +417,9 @@ export default function InsightsTab() {
         forceRefresh
       );
 
-      if (isMountedRef.current) {
-        setTotalXP(cachedResult.fetchedXP);
-        setCurrentLevel(cachedResult.fetchedLevel);
-        setCurrentTitle(cachedResult.fetchedTitle);
-        setTotalFocusHoursState(cachedResult.fetchedTotalFocusHours);
-        setTasksCompleted(cachedResult.weeklyTasksCompleted);
-        setTasksTotal(cachedResult.weeklyTasksTotal);
-        habitsCompletedSet(cachedResult.weeklyHabitsCompleted);
-        habitsTotalSet(cachedResult.weeklyHabitsTotal);
-        setActiveHabits(cachedResult.mappedHabits);
-        setChartData(cachedResult.weeklyChart);
-        setMonthlyChartData(cachedResult.monthlyChart);
-        setTotalWeeklyMinutes(cachedResult.sumWeeklyMinutes);
-      }
+      queryCache.setSync(fallbackLatestKey, cachedResult, 7 * 24 * 60 * 60 * 1000);
+      applyInsightsResult(cachedResult);
+      if (isMountedRef.current) setLoadError(null);
 
       // Check for Level Up trigger & sync badges silently
       void syncLevelBadges(cachedResult.fetchedLevel, uid);
@@ -455,8 +442,11 @@ export default function InsightsTab() {
       }
       await AsyncStorage.setItem(`last_seen_level_${uid}`, cachedResult.fetchedLevel.toString());
 
-    } catch (e) {
-      console.error('Error loading insights screen:', e);
+    } catch (e: any) {
+      console.warn('Error loading insights screen:', e);
+      if (isMountedRef.current) {
+        setLoadError('Could not load latest insights. Pull or tap Retry to refresh.');
+      }
     } finally {
       if (isMountedRef.current) {
         setLoading(false);
@@ -468,7 +458,7 @@ export default function InsightsTab() {
     fetchInsights();
   }, []);
 
-  if (loading && !cachedData) {
+  if (loading && !cachedData && !hasResolvedData) {
     return (
       <AtmosphericScreenBackground isDarkMode={isDarkMode} withHeaderPadding={true} style={styles.container}>
         <View style={{ padding: 16 }}>
@@ -512,6 +502,18 @@ export default function InsightsTab() {
         keyboardShouldPersistTaps="handled"
         scrollEnabled={true}
       >
+        {loadError && (
+          <View style={{ marginBottom: 14 }}>
+            <ErrorRetryBanner
+              isDark={isDarkMode}
+              message={loadError}
+              onRetry={() => {
+                void fetchInsights(true);
+              }}
+            />
+          </View>
+        )}
+
         {/* Annual Year Wrapped Entry Card */}
         {isWrappedWindowActive() && Boolean(currentUserId) && (
           <TouchableOpacity

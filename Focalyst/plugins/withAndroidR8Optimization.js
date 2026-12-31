@@ -1,4 +1,18 @@
-const { withAndroidStyles, withAppBuildGradle, withGradleProperties } = require('expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const {
+  withAndroidManifest,
+  withAndroidStyles,
+  withAppBuildGradle,
+  withDangerousMod,
+  withGradleProperties,
+} = require('expo/config-plugins');
+
+const ASYNC_STORAGE_PROGUARD_RULES = [
+  '# AsyncStorage (preserve SQLite RKStorage & native module under R8 fullMode)',
+  '-keep class com.reactnativecommunity.asyncstorage.** { *; }',
+  '-keepclassmembers class com.reactnativecommunity.asyncstorage.** { *; }',
+].join('\n');
 
 function upsertGradleProperty(props, key, value) {
   const existing = props.find((item) => item.type === 'property' && item.key === key);
@@ -15,6 +29,15 @@ const withAndroidR8Optimization = (config) => {
     upsertGradleProperty(mod.modResults, 'android.enableMinifyInReleaseBuilds', 'true');
     upsertGradleProperty(mod.modResults, 'android.enableShrinkResourcesInReleaseBuilds', 'true');
     upsertGradleProperty(mod.modResults, 'android.enableR8.fullMode', 'true');
+    return mod;
+  });
+
+  // Disable Android Auto Backup so stale RKStorage / auth tokens are never restored across updates
+  config = withAndroidManifest(config, (mod) => {
+    const app = mod.modResults?.manifest?.application?.[0];
+    if (app && app.$) {
+      app.$['android:allowBackup'] = 'false';
+    }
     return mod;
   });
 
@@ -41,6 +64,29 @@ const withAndroidR8Optimization = (config) => {
     }
     return mod;
   });
+
+  // Ensure AsyncStorage keep rules survive `expo prebuild` in proguard-rules.pro
+  config = withDangerousMod(config, [
+    'android',
+    async (mod) => {
+      const proguardPath = path.join(
+        mod.modRequest.platformProjectRoot,
+        'app',
+        'proguard-rules.pro'
+      );
+      if (fs.existsSync(proguardPath)) {
+        const current = fs.readFileSync(proguardPath, 'utf8');
+        if (!current.includes('com.reactnativecommunity.asyncstorage.**')) {
+          fs.writeFileSync(
+            proguardPath,
+            `${current.trimEnd()}\n\n${ASYNC_STORAGE_PROGUARD_RULES}\n`,
+            'utf8'
+          );
+        }
+      }
+      return mod;
+    },
+  ]);
 
   return config;
 };
