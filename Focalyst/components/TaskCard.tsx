@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { formatShortDate } from './plan/TaskForm';
+import { formatShortDate, normalizeYYYYMMDD } from './plan/TaskForm';
 
 interface TaskCardProps {
   item: {
@@ -166,11 +166,14 @@ export default function TaskCard({
           >
             {item.title}
           </Text>
-          {isUpcoming && item.due_date ? (
-            <Text style={[styles.dueDateText, { color: textSecondary }]}>
-              {formatShortDate(item.due_date)}
-            </Text>
-          ) : null}
+          {(() => {
+            const normalizedDue = isUpcoming ? normalizeYYYYMMDD(item.due_date) : null;
+            return normalizedDue ? (
+              <Text style={[styles.dueDateText, { color: textSecondary }]}>
+                {formatShortDate(normalizedDue)}
+              </Text>
+            ) : null;
+          })()}
         </View>
       </View>
 

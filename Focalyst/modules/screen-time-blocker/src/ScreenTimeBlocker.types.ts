@@ -57,6 +57,23 @@ export type AndroidInstalledApps = {
   allApps: AndroidAppItem[];
 };
 
+export type ScreenTimeRange = 'today' | '7d';
+
+export interface MostUsedAppItem {
+  packageName: string;
+  appName: string;
+  durationMs: number;
+  iconUri: string | null;
+}
+
+export interface ScreenTimeUsageDetails {
+  hasPermission: boolean;
+  range: ScreenTimeRange;
+  totalDurationMs: number;
+  updatedAtMs: number;
+  apps: MostUsedAppItem[];
+}
+
 export type AndroidPermissionsStatus = {
   usageAccess: boolean;
   accessibilityEnabled: boolean;
@@ -101,5 +118,12 @@ export type AppTokenLabelViewProps = {
   showTitle?: boolean;
   /** Follows Focalyst's in-app dark mode instead of the system appearance. */
   colorScheme?: 'light' | 'dark';
+  style?: any;
+};
+
+export type ScreenTimeReportViewProps = {
+  range: ScreenTimeRange;
+  isDarkMode: boolean;
+  refreshNonce?: number;
   style?: any;
 };

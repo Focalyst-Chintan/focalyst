@@ -6,7 +6,7 @@ PODS:
   - EXJSONUtils (57.0.2)
   - EXManifests (57.0.2):
     - ExpoModulesCore
-  - Expo (57.0.33):
+  - Expo (57.0.34):
     - ExpoModulesCore
     - ExpoModulesJSI
     - hermes-engine
@@ -3034,7 +3034,7 @@ SPEC CHECKSUMS:
   EXConstants: e59c28e02833575201660b07e9d5b1efd49bfc0f
   EXJSONUtils: a49e3ef80dff762108e5690c7b2f360675dcf7f6
   EXManifests: 4c53b2602e03ccf44d0b4ff9c5d655b2c5acba3f
-  Expo: ba623bfcba2e4bea97b54257f9df43478f078092
+  Expo: 14faa34b41593fdbf69a1163e42980f83297e325
   expo-dev-client: 7b10241fe506462dc54bd2309d7b031d60d605ff
   expo-dev-launcher: 87cf3dbcddc05ac44a0c7a3dbb7cf5c086b46d9a
   expo-dev-menu: 2a137ba2a0f2ea1f67ef99259c29068da093a370

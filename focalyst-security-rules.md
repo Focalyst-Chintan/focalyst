@@ -89,7 +89,6 @@ export async function middleware(req: NextRequest) {
 ```
 
 ### 2.3 Auth Rules
-- Google OAuth is the only login method — no email/password
 - Sessions are managed entirely by Supabase — do not build custom session logic
 - Token refresh is handled automatically by Supabase client
 - On logout — clear session, clear any local state, redirect to /login

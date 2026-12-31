@@ -1,10 +1,23 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useChat as useGlobalChat } from '@/context/ChatContext';
 import { usePlan } from '@/context/PlanContext';
-import { AlertCircle, ArrowUp, Copy, Loader2, Mic, RotateCw, Square, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Loader2,
+  Mic,
+  RotateCw,
+  Square,
+  X,
+} from 'lucide-react';
 import { useSwipeToClose } from '@/components/mobile/hooks';
 import ReactMarkdown from 'react-markdown';
 import { createClient } from '@/lib/supabase';
@@ -19,6 +32,56 @@ interface ChatMessage {
   content: string;
   isError?: boolean;
   streaming?: boolean;
+  liveStatus?: string | null;
+  completedSteps?: string[];
+  stepsExpanded?: boolean;
+}
+
+let inFlightChatRefresh: Promise<any> | null = null;
+async function coalescedChatRefresh(supabase: any) {
+  if (inFlightChatRefresh) return inFlightChatRefresh;
+  inFlightChatRefresh = (async () => {
+    try {
+      return await supabase.auth.refreshSession();
+    } finally {
+      inFlightChatRefresh = null;
+    }
+  })();
+  return inFlightChatRefresh;
+}
+
+function getFallbackCycleSteps(promptText: string): string[] {
+  const lower = promptText.toLowerCase();
+  if (
+    lower.includes('habit') ||
+    lower.includes('streak') ||
+    lower.includes('gym') ||
+    lower.includes('workout')
+  ) {
+    return [
+      'Listing Focalyst habits',
+      'Working out streaks from habit logs',
+      'Analyzing 30-day weekday patterns',
+      'Synthesizing your habit breakdown',
+    ];
+  }
+  if (lower.includes('remind') || lower.includes('calendar') || lower.includes('schedule')) {
+    return ['Checking your Calendar', 'Setting calendar reminder', 'Saving to your Plan'];
+  }
+  if (
+    lower.includes('add') ||
+    lower.includes('task') ||
+    lower.includes('todo') ||
+    lower.includes('to-do')
+  ) {
+    return ['Checking your Plan', 'Adding tasks to your Plan', 'Syncing with your workspace'];
+  }
+  return [
+    'Checking your Focalyst workspace',
+    "Inspecting today's tasks & habits",
+    'Working out streaks from habit logs',
+    'Synthesizing your answer',
+  ];
 }
 
 export function ChatUI() {
@@ -41,7 +104,6 @@ export function ChatUI() {
   const [limitBannerVisible, setLimitBannerVisible] = useState(false);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
 
-  // Shared recorder hook
   const {
     isRecording,
     isTranscribing,
@@ -62,7 +124,6 @@ export function ChatUI() {
   const lastUserPromptRef = useRef<string>('');
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Spacebar Push-to-Talk shortcut
   const { isPushToTalkActive } = usePushToTalkDictation({
     enabled: isChatOpen,
     inputRef,
@@ -77,7 +138,6 @@ export function ChatUI() {
 
   const isLoading = status === 'loading';
 
-  // Abort ongoing stream on close or unmount
   useEffect(() => {
     if (!isChatOpen) {
       if (abortControllerRef.current) {
@@ -96,6 +156,18 @@ export function ChatUI() {
     };
   }, []);
 
+  const toggleStepsExpanded = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, stepsExpanded: !m.stepsExpanded } : m))
+    );
+  };
+
+  const scrollToBottom = () => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  };
+
   const append = async (textToSend: string, isRetry = false) => {
     if (!textToSend.trim() || isLoading) return;
 
@@ -107,11 +179,9 @@ export function ChatUI() {
     let newMessagesHistory: { role: string; content: string }[];
 
     if (isRetry) {
-      // Remove any error message from state when retry starts
       setMessages((prev) => prev.filter((m) => !m.isError));
-      // History uses existing non-error messages without adding another user message
       newMessagesHistory = messages
-        .filter((m) => !m.isError)
+        .filter((m) => !m.isError && m.content.trim().length > 0)
         .map((m) => ({ role: m.role, content: m.content }));
     } else {
       const userMessageId = Date.now().toString();
@@ -122,20 +192,57 @@ export function ChatUI() {
       };
       setMessages((prev) => [...prev, userMessage]);
       newMessagesHistory = [
-        ...messages.filter((m) => !m.isError).map((m) => ({ role: m.role, content: m.content })),
+        ...messages
+          .filter((m) => !m.isError && m.content.trim().length > 0)
+          .map((m) => ({ role: m.role, content: m.content })),
         { role: 'user', content: textToSend.trim() },
       ];
     }
+
+    const assistantMessageId = (Date.now() + 1).toString();
+    const fallbackSteps = getFallbackCycleSteps(textToSend);
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId,
+      role: 'assistant',
+      content: '',
+      streaming: true,
+      liveStatus: fallbackSteps[0],
+      completedSteps: [],
+      stepsExpanded: false,
+    };
+
+    setMessages((prev) => [...prev, assistantMessage]);
+    setTimeout(scrollToBottom, 40);
+
+    let hasReceivedFirstDelta = false;
+    let fallbackIndex = 0;
+    const fallbackTimer = setInterval(() => {
+      if (hasReceivedFirstDelta) return;
+      fallbackIndex = Math.min(fallbackIndex + 1, fallbackSteps.length - 1);
+      const nextStep = fallbackSteps[fallbackIndex];
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMessageId && !m.content ? { ...m, liveStatus: nextStep } : m
+        )
+      );
+    }, 1500);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     try {
-      let { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        const { data: { session: refreshedSession } } = await supabase.auth.refreshSession();
-        if (refreshedSession) {
-          session = refreshedSession;
+      let {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.expires_at) {
+        const expiresInSec = session.expires_at - Math.floor(Date.now() / 1000);
+        if (expiresInSec <= 60) {
+          const {
+            data: { session: refreshedSession },
+          } = await coalescedChatRefresh(supabase);
+          if (refreshedSession) {
+            session = refreshedSession;
+          }
         }
       }
 
@@ -155,7 +262,16 @@ export function ChatUI() {
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        if (res.status === 429 && (errJson.code === 'quota' || String(errJson.error || '').toLowerCase().includes('quota') || String(errJson.error || '').toLowerCase().includes('limit'))) {
+        if (
+          res.status === 429 &&
+          (errJson.code === 'quota' ||
+            String(errJson.error || '')
+              .toLowerCase()
+              .includes('quota') ||
+            String(errJson.error || '')
+              .toLowerCase()
+              .includes('limit'))
+        ) {
           setLimitBannerVisible(true);
         }
         throw new Error(errJson.error || `Server returned status ${res.status}`);
@@ -165,28 +281,106 @@ export function ChatUI() {
         throw new Error('Empty response from AI server');
       }
 
-      const assistantMessageId = (Date.now() + 1).toString();
-      const assistantMessage: ChatMessage = {
-        id: assistantMessageId,
-        role: 'assistant',
-        content: '',
-      };
-
-      setMessages((prev) => [...prev, assistantMessage]);
-
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let acc = '';
+      let sseBuffer = '';
+      let accText = '';
+      let mutatedDomains: string[] = [];
+
+      const handleSSELine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === 'data: [DONE]') return;
+        if (!trimmed.startsWith('data: ')) {
+          return;
+        }
+        try {
+          const event = JSON.parse(trimmed.slice(6));
+          if (!event || typeof event.type !== 'string') return;
+
+          if (event.type === 'status' && typeof event.text === 'string') {
+            if (!hasReceivedFirstDelta) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMessageId ? { ...m, liveStatus: event.text } : m
+                )
+              );
+            }
+          } else if (event.type === 'step_done' && typeof event.label === 'string') {
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantMessageId) return m;
+                const steps = m.completedSteps || [];
+                if (steps.includes(event.label)) return m;
+                return { ...m, completedSteps: [...steps, event.label] };
+              })
+            );
+          } else if (event.type === 'delta' && typeof event.text === 'string') {
+            const wasFirst = !hasReceivedFirstDelta;
+            hasReceivedFirstDelta = true;
+            setIsWaitingFirstToken(false);
+            accText += event.text;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantMessageId) return m;
+                const steps =
+                  m.completedSteps && m.completedSteps.length > 0
+                    ? m.completedSteps
+                    : m.liveStatus
+                      ? [m.liveStatus]
+                      : [];
+                return {
+                  ...m,
+                  content: accText,
+                  liveStatus: null,
+                  completedSteps: steps,
+                };
+              })
+            );
+            if (wasFirst || accText.length < 220) {
+              scrollToBottom();
+            }
+          } else if (event.type === 'done') {
+            if (Array.isArray(event.mutated)) {
+              mutatedDomains = event.mutated;
+            }
+          } else if (event.type === 'error' && typeof event.message === 'string') {
+            throw new Error(event.message);
+          }
+        } catch (parseErr: any) {
+          if (parseErr?.message && !parseErr.message.includes('JSON')) {
+            throw parseErr;
+          }
+        }
+      };
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        setIsWaitingFirstToken(false);
-        acc += decoder.decode(value, { stream: true });
-        setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? { ...m, content: acc } : m)));
+        if (value) {
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split('\n');
+          sseBuffer = lines.pop() || '';
+          for (const line of lines) {
+            handleSSELine(line);
+          }
+        }
       }
-      acc += decoder.decode();
-      setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? { ...m, content: acc, streaming: false } : m)));
+      if (sseBuffer.trim()) {
+        handleSSELine(sseBuffer);
+      }
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMessageId
+            ? {
+                ...m,
+                content: accText || "I couldn't generate a response for that just now.",
+                liveStatus: null,
+                streaming: false,
+              }
+            : m
+        )
+      );
 
       setStatus('ready');
       setIsWaitingFirstToken(false);
@@ -197,7 +391,11 @@ export function ChatUI() {
         setMessagesUsed(nextCount);
         refreshUserProfile();
       }
-      refreshData();
+      if (mutatedDomains.length > 0) {
+        void refreshData();
+      } else {
+        void refreshData();
+      }
     } catch (error: any) {
       if (error?.name === 'AbortError') {
         setStatus('ready');
@@ -210,30 +408,42 @@ export function ChatUI() {
       setIsWaitingFirstToken(false);
       abortControllerRef.current = null;
 
-      const isQuota = String(error?.message || '').toLowerCase().includes('quota') || String(error?.message || '').toLowerCase().includes('used today');
+      const isQuota =
+        String(error?.message || '')
+          .toLowerCase()
+          .includes('quota') ||
+        String(error?.message || '')
+          .toLowerCase()
+          .includes('used today');
       if (isQuota) {
         setLimitBannerVisible(true);
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: (Date.now() + 2).toString(),
-          role: 'assistant',
-          content: 'Focalyst AI is busy right now. Please try again in a moment.',
-          isError: true,
-        },
-      ]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMessageId
+            ? {
+                ...m,
+                content:
+                  error?.message || 'Focalyst AI is busy right now. Please try again in a moment.',
+                isError: true,
+                liveStatus: null,
+                streaming: false,
+              }
+            : m
+        )
+      );
+    } finally {
+      clearInterval(fallbackTimer);
     }
   };
 
   const retryLastMessage = () => {
     if (lastUserPromptRef.current) {
-      append(lastUserPromptRef.current, true);
+      void append(lastUserPromptRef.current, true);
     }
   };
 
-  // Handle click on Microphone icon using useRecorder
   const handleMicClick = async () => {
     if (isTranscribing) return;
 
@@ -249,14 +459,6 @@ export function ChatUI() {
     await startRecording();
   };
 
-  // Scroll to bottom on message updates
-  useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  }, [messages, isWaitingFirstToken, isLoading]);
-
-  // Body scroll lock when chat is open
   useEffect(() => {
     if (isChatOpen) {
       document.body.style.overflow = 'hidden';
@@ -268,19 +470,29 @@ export function ChatUI() {
     };
   }, [isChatOpen]);
 
-  // Load user plan and usage
+  // Load user plan and usage + silently pre-warm preset snapshot cache
   useEffect(() => {
     if (!isChatOpen) return;
 
-    async function fetchPlanAndUsage() {
+    async function fetchPlanAndWarmup() {
       setLoadingInfo(true);
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.user) return;
+
+      // Silent background pre-warm for preset queries
+      if (session.access_token) {
+        fetch('/api/ai/preset-cache', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        }).catch(() => {});
+      }
 
       const { data: profile } = await supabase
         .from('users')
         .select('plan, ai_message_count, last_message_date')
-        .eq('id', user.id)
+        .eq('id', session.user.id)
         .single();
 
       const isFree = !profile?.plan || profile.plan === 'free';
@@ -289,10 +501,13 @@ export function ChatUI() {
       setLoadingInfo(false);
     }
 
-    fetchPlanAndUsage();
+    void fetchPlanAndWarmup();
   }, [isChatOpen, supabase]);
 
   if (!isChatOpen) return null;
+
+  const isLimitReached = isFreeUser && messagesUsed >= FREE_TIER_LIMITS.aiMessagesPerDay;
+  const isReadyToSubmit = inputValue.trim().length > 0 && !isLoading && !isRecording;
 
   const handleSendAction = async (e?: React.FormEvent<HTMLFormElement>) => {
     e?.preventDefault();
@@ -326,11 +541,16 @@ export function ChatUI() {
       setLimitBannerVisible(true);
       return;
     }
+    // Preset #2: Instant Smart Input Pre-Fill
+    if (text === 'Add a task for tomorrow') {
+      setInputValue('Add a task for tomorrow: ');
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 30);
+      return;
+    }
     await append(text);
   };
-
-  const isLimitReached = isFreeUser && messagesUsed >= FREE_TIER_LIMITS.aiMessagesPerDay;
-  const isReadyToSubmit = inputValue.trim().length > 0 && !isLoading && !isRecording;
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -338,11 +558,15 @@ export function ChatUI() {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  // Display only: the glow behind the sheet softens once there is a conversation to read
   const hasMessages = messages.length > 0;
 
   return (
-    <div className="fixed inset-0 z-[70] flex justify-end" role="dialog" aria-modal="true" aria-labelledby="chat-title">
+    <div
+      className="fixed inset-0 z-[70] flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="chat-title"
+    >
       {/* Backdrop */}
       <div className="absolute inset-0 m-backdrop" onClick={closeChat} />
 
@@ -351,37 +575,48 @@ export function ChatUI() {
         className="m-chat-sheet relative w-full h-[85dvh] mt-auto md:mt-0 md:h-full md:w-[400px] md:rounded-[32px_0_0_32px] flex flex-col overflow-hidden"
         style={swipe.style}
       >
-        {/* Blue glow rising from the bottom (40% once messages exist) */}
         <div aria-hidden className={`m-chat-glow ${hasMessages ? 'is-soft' : ''}`} />
         <div aria-hidden className="ambient-grain" />
 
-        {/* Mobile drag handle + header: drag down to close */}
         <div {...swipe.handlers} className="relative touch-none shrink-0">
           <div className="pt-2 pb-2 flex justify-center md:hidden">
             <span aria-hidden className="m-grabber" />
           </div>
 
-          {/* Copy Toast */}
           {showCopyToast && (
-            <div role="status" className="absolute top-16 left-1/2 -translate-x-1/2 z-[60] m-blur border border-line text-ink px-4 h-9 inline-flex items-center rounded-full m-footnote shadow-[var(--shadow-glass)] animate-[m-rise_200ms_var(--ease)_both]">
+            <div
+              role="status"
+              className="absolute top-16 left-1/2 -translate-x-1/2 z-[60] m-blur border border-line text-ink px-4 h-9 inline-flex items-center rounded-full m-footnote shadow-[var(--shadow-glass)] animate-[m-rise_200ms_var(--ease)_both]"
+            >
               Copied
             </div>
           )}
 
-          {/* Header */}
           <div className="px-5 pb-3 flex justify-between items-center gap-3 border-b border-line">
             <div className="min-w-0">
-              <h2 id="chat-title" className="m-sans text-[20px] leading-[26px] font-semibold text-ink tracking-[-0.01em]">Ask Focalyst AI</h2>
+              <h2
+                id="chat-title"
+                className="m-sans text-[20px] leading-[26px] font-semibold text-ink tracking-[-0.01em]"
+              >
+                Ask Focalyst AI
+              </h2>
               <p className="m-caption text-ink-2">Personal productivity assistant</p>
             </div>
-            <button onClick={closeChat} className="m-icon-btn m-press -mr-1" aria-label="Close chat">
+            <button
+              onClick={closeChat}
+              className="m-icon-btn m-press -mr-1"
+              aria-label="Close chat"
+            >
               <X size={20} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </div>
 
         {/* Chat Area */}
-        <div ref={chatContainerRef} className="relative flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-4 flex flex-col gap-4">
+        <div
+          ref={chatContainerRef}
+          className="relative flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-4 flex flex-col gap-4"
+        >
           {messages.length === 0 ? (
             <div className="flex flex-col justify-end flex-1 w-full">
               <div className="flex flex-col gap-3 w-full">
@@ -396,7 +631,8 @@ export function ChatUI() {
                 ))}
               </div>
               <p className="m-footnote text-ink-2 text-center max-w-[280px] mx-auto mt-4">
-                I can add tasks, set reminders, summarise your week, and answer productivity questions.
+                I can add tasks, set reminders, summarise your week, and answer productivity
+                questions.
               </p>
             </div>
           ) : (
@@ -430,12 +666,74 @@ export function ChatUI() {
                   </div>
                 );
               }
+
+              const hasSteps = Boolean(msg.completedSteps && msg.completedSteps.length > 0);
+              const latestStep = hasSteps
+                ? msg.completedSteps![msg.completedSteps!.length - 1]
+                : '';
+
               return (
                 <div key={msg.id} className="min-w-0">
-                  <div className="m-body text-ink break-words prose prose-sm dark:prose-invert max-w-none prose-p:my-2 first:prose-p:mt-0 prose-p:text-[16px] prose-p:leading-[23px] prose-li:text-[16px] prose-headings:font-semibold prose-headings:text-ink prose-strong:text-ink prose-a:text-primary-text prose-pre:my-2 prose-p:text-ink prose-li:text-ink">
-                    <ReactMarkdown>{msg.content || (isWaitingFirstToken && msg.id === messages[messages.length - 1]?.id ? '...' : '')}</ReactMarkdown>
-                  </div>
-                  {msg.content && (
+                  {/* Borderless Claude-style Completed Steps row once streaming starts */}
+                  {msg.content && hasSteps && (
+                    <div className="mb-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleStepsExpanded(msg.id)}
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-ink-2 hover:text-ink transition-colors"
+                      >
+                        <span className="truncate max-w-[260px]">
+                          {latestStep}
+                          {msg.completedSteps!.length > 1
+                            ? ` (+${msg.completedSteps!.length - 1})`
+                            : ''}
+                        </span>
+                        {msg.stepsExpanded ? (
+                          <ChevronDown size={12} className="shrink-0" />
+                        ) : (
+                          <ChevronRight size={12} className="shrink-0" />
+                        )}
+                      </button>
+                      {msg.stepsExpanded && (
+                        <div className="mt-1 pl-1 flex flex-col gap-1">
+                          {msg.completedSteps!.map((s, idx) => (
+                            <div
+                              key={`${s}-${idx}`}
+                              className="flex items-center gap-1.5 text-[12px] text-ink-2"
+                            >
+                              <Check size={11} className="text-ink-2 shrink-0" />
+                              <span>{s}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Borderless Claude-style Live Step Indicator directly on chat canvas */}
+                  {!msg.content && msg.liveStatus ? (
+                    <div className="py-1 inline-flex flex-col gap-1">
+                      {(msg.completedSteps || []).map((doneStep, idx) => (
+                        <div
+                          key={`${doneStep}-${idx}`}
+                          className="text-[12.5px] text-ink-2/75"
+                        >
+                          <span>{doneStep}</span>
+                        </div>
+                      ))}
+                      <div className="flex items-center gap-2 text-[13px] font-medium text-ink-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#3B82F6] animate-pulse shrink-0" />
+                        <span className="transition-all duration-200">{msg.liveStatus}</span>
+                        <ChevronRight size={12} className="text-ink-2 shrink-0" />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="m-body text-ink break-words prose prose-sm dark:prose-invert max-w-none prose-p:my-2 first:prose-p:mt-0 prose-p:text-[16px] prose-p:leading-[23px] prose-li:text-[16px] prose-headings:font-semibold prose-headings:text-ink prose-strong:text-ink prose-a:text-primary-text prose-pre:my-2 prose-p:text-ink prose-li:text-ink">
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    </div>
+                  )}
+
+                  {msg.content && !msg.streaming && (
                     <button
                       onClick={() => handleCopy(msg.content)}
                       className="m-press -ml-2 mt-1 w-11 h-9 inline-flex items-center justify-center rounded-full text-ink-2 hover:text-ink"
@@ -448,14 +746,6 @@ export function ChatUI() {
                 </div>
               );
             })
-          )}
-
-          {/* Typing Indicator dots until first words arrive */}
-          {isLoading && isWaitingFirstToken && (
-            <div role="status" className="flex items-center gap-2 text-primary-text">
-              <span aria-hidden className="m-dots flex items-center gap-1"><span /><span /><span /></span>
-              <span className="m-footnote text-ink-2">Thinking…</span>
-            </div>
           )}
         </div>
 
@@ -475,10 +765,11 @@ export function ChatUI() {
           )}
 
           {feedbackNotice && (
-            <div role="status" className="mb-2 px-3 py-2 rounded-[12px] bg-[color-mix(in_srgb,var(--m-warning)_14%,transparent)] border border-[color-mix(in_srgb,var(--m-warning)_40%,transparent)] flex items-center justify-between gap-2">
-              <p className="m-footnote text-ink">
-                {feedbackNotice}
-              </p>
+            <div
+              role="status"
+              className="mb-2 px-3 py-2 rounded-[12px] bg-[color-mix(in_srgb,var(--m-warning)_14%,transparent)] border border-[color-mix(in_srgb,var(--m-warning)_40%,transparent)] flex items-center justify-between gap-2"
+            >
+              <p className="m-footnote text-ink">{feedbackNotice}</p>
               <button
                 type="button"
                 onClick={() => setFeedbackNotice(null)}
@@ -505,12 +796,13 @@ export function ChatUI() {
             </div>
           ) : (
             <form onSubmit={handleSendAction} className="w-full">
-              {/* Push-to-Talk Status Indicator Banner */}
               {isPushToTalkActive && (
                 <div className="mb-2 px-3.5 py-1.5 rounded-full bg-[#08090C] border border-[#1D4ED8]/50 shadow-[0_0_12px_rgba(59,130,246,0.35)] flex items-center justify-between text-[12px] animate-pulse">
                   <div className="flex items-center gap-2 text-[#93C5FD]">
                     <span className="w-2 h-2 rounded-full bg-[#3B82F6] animate-ping" />
-                    <span className="font-medium text-snow">Listening... release Space to finish</span>
+                    <span className="font-medium text-snow">
+                      Listening... release Space to finish
+                    </span>
                   </div>
                   <span className="text-[#93C5FD] font-mono text-[11px]">
                     {formatTimer(recordingSeconds)}
@@ -521,7 +813,10 @@ export function ChatUI() {
               {isRecording && !isPushToTalkActive ? (
                 <div className="min-h-14 rounded-full flex items-center justify-between pl-4 pr-2 mb-2 bg-[color-mix(in_srgb,var(--m-danger)_14%,transparent)] border border-[color-mix(in_srgb,var(--m-danger)_40%,transparent)]">
                   <div className="flex items-center gap-2">
-                    <span aria-hidden className="w-2.5 h-2.5 rounded-full bg-[var(--m-danger)] animate-pulse" />
+                    <span
+                      aria-hidden
+                      className="w-2.5 h-2.5 rounded-full bg-[var(--m-danger)] animate-pulse"
+                    />
                     <span className="m-subhead m-num text-[var(--m-danger-text)]">
                       {formatTimer(recordingSeconds)}
                     </span>
@@ -542,11 +837,13 @@ export function ChatUI() {
                   <span className="m-subhead text-ink">Transcribing speech</span>
                 </div>
               ) : (
-                <div className={`m-chat-composer rounded-full min-h-14 mb-2 flex items-center gap-2 pl-5 pr-2 transition-all duration-200 ${
-                  isPushToTalkActive
-                    ? 'ring-2 ring-[#3B82F6] border-[#1D4ED8] shadow-[0_0_16px_rgba(59,130,246,0.3)]'
-                    : ''
-                }`}>
+                <div
+                  className={`m-chat-composer rounded-full min-h-14 mb-2 flex items-center gap-2 pl-5 pr-2 transition-all duration-200 ${
+                    isPushToTalkActive
+                      ? 'ring-2 ring-[#3B82F6] border-[#1D4ED8] shadow-[0_0_16px_rgba(59,130,246,0.3)]'
+                      : ''
+                  }`}
+                >
                   <input
                     ref={inputRef}
                     type="text"

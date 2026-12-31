@@ -5,11 +5,12 @@ import { useRouter } from 'next/navigation'
 import { useNotes } from '@/hooks/useNotes'
 import { NoteRow } from './NoteRow'
 import { FolderGroup } from './FolderGroup'
-import { NotebookPen } from 'lucide-react'
+import { Heart, Mic, MoreHorizontal, NotebookPen } from 'lucide-react'
 import { EmptyState } from '@/components/mobile/ui'
 import { generatePdf, slugify } from '@/lib/pdf'
 import { Note } from '@/types'
 import { FolderModal } from './FolderModal'
+import { NoteOptionsMenu } from './NoteOptionsMenu'
 
 export type FilterType = 'All' | 'Notes' | 'Favourite' | 'Folders' | 'Voice notes'
 
@@ -17,14 +18,16 @@ interface NotesListProps {
     userId: string | undefined;
     searchQuery: string;
     activeFilter: FilterType;
+    viewMode?: 'list' | 'grid';
     onNotesCountParsed: (count: number) => void;
 }
 
-export const NotesList = ({ userId, searchQuery, activeFilter, onNotesCountParsed }: NotesListProps) => {
+export const NotesList = ({ userId, searchQuery, activeFilter, viewMode = 'list', onNotesCountParsed }: NotesListProps) => {
     const router = useRouter()
     const { notes, loading, error, hasMore, fetchNotes, deleteNote, toggleFavourite, togglePin, updateNote } = useNotes(userId)
     const [page, setPage] = useState(1)
     const [folderModalNote, setFolderModalNote] = useState<Note | null>(null)
+    const [cardMenuNote, setCardMenuNote] = useState<Note | null>(null)
 
     const existingFolders = useMemo(() => {
         const folders = new Set<string>();
@@ -86,6 +89,8 @@ export const NotesList = ({ userId, searchQuery, activeFilter, onNotesCountParse
     const handleEdit = (note: Note) => {
         router.push(`/notes/edit?id=${note.id}`)
     }
+
+    const [activeCardId, setActiveCardId] = useState<string | null>(null)
 
     const handleToggleFavourite = (note: Note) => {
         toggleFavourite(note.id, note.is_favourite)
@@ -210,6 +215,54 @@ export const NotesList = ({ userId, searchQuery, activeFilter, onNotesCountParse
     }
 
     // Render logic based on view mode
+    const renderFolderCard = (note: Note) => {
+        const isVoice = note.note_type === 'voice'
+        const previewText = (isVoice ? note.transcript || note.content : note.content) || ''
+        const preview = previewText.replace(/<[^>]*>?/gm, '').replace(/\s+/g, ' ').trim()
+        const title = note.title?.trim() || 'Untitled'
+        const selected = activeCardId === note.id
+        const date = new Date(note.updated_at || note.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        const gradientIds = {
+            light: `folder-light-${note.id}`,
+            active: `folder-active-${note.id}`,
+            dark: `folder-dark-${note.id}`,
+            darkActive: `folder-dark-active-${note.id}`
+        }
+        return (
+            <article key={note.id} className={`folder-card ${selected ? 'is-active' : ''} ${isVoice ? 'is-voice' : ''}`}>
+                <div className="folder-card-hit" role="button" tabIndex={0} onClick={() => { setActiveCardId(note.id); window.setTimeout(() => handleEdit(note), 170) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setActiveCardId(note.id); window.setTimeout(() => handleEdit(note), 170) } }} aria-label={`Open ${title}`}>
+                    <span className="folder-card-back" />
+                    <span className="folder-card-paper"><span>{preview || 'No preview available'}</span></span>
+                    <span className="folder-card-pocket">
+                        <svg className="folder-card-pocket-shape" viewBox="0 0 200 160" preserveAspectRatio="none" aria-hidden="true">
+                            <defs><linearGradient id={gradientIds.light} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#F8FAFC"/><stop offset="1" stopColor="#F1F5F9"/></linearGradient><linearGradient id={gradientIds.active} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#60A5FA"/><stop offset="1" stopColor="#3B82F6"/></linearGradient><linearGradient id={gradientIds.dark} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#171C28"/><stop offset="1" stopColor="#121620"/></linearGradient><linearGradient id={gradientIds.darkActive} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#3B82F6"/><stop offset="1" stopColor="#1D4ED8"/></linearGradient></defs>
+                            <path className="folder-light-fill" style={{ fill: `url(#${gradientIds.light})` }} d="M0 20 C0 9 7 0 18 0 H91 C103 0 108 8 116 10 C128 14 141 10 154 10 H182 Q200 10 200 28 V142 Q200 160 182 160 H18 Q0 160 0 142 Z" />
+                            <path className="folder-active-fill" style={{ fill: `url(#${gradientIds.active})` }} d="M0 20 C0 9 7 0 18 0 H91 C103 0 108 8 116 10 C128 14 141 10 154 10 H182 Q200 10 200 28 V142 Q200 160 182 160 H18 Q0 160 0 142 Z" />
+                            <path className="folder-dark-fill" style={{ fill: `url(#${gradientIds.dark})` }} d="M0 20 C0 9 7 0 18 0 H91 C103 0 108 8 116 10 C128 14 141 10 154 10 H182 Q200 10 200 28 V142 Q200 160 182 160 H18 Q0 160 0 142 Z" />
+                            <path className="folder-dark-active-fill" style={{ fill: `url(#${gradientIds.darkActive})` }} d="M0 20 C0 9 7 0 18 0 H91 C103 0 108 8 116 10 C128 14 141 10 154 10 H182 Q200 10 200 28 V142 Q200 160 182 160 H18 Q0 160 0 142 Z" />
+                        </svg>
+                        <span className="folder-card-top">
+                            <span className="folder-card-badge">{isVoice ? <><Mic size={10} /> Voice</> : <><NotebookPen size={10} /> Note</>}</span>
+                            <span className="folder-card-actions">
+                                <button type="button"
+                                    aria-label={note.is_favourite ? 'Remove favourite' : 'Add favourite'}
+                                    className={`folder-card-action ${note.is_favourite ? 'is-favourite' : ''}`}
+                                    onClick={(event) => { event.stopPropagation(); handleToggleFavourite(note) }}
+                                ><Heart size={16} fill={note.is_favourite ? 'currentColor' : 'none'} /></button>
+                                <button type="button"
+                                    aria-label={`More options for ${title}`} className="folder-card-action"
+                                    onClick={(event) => { event.stopPropagation(); setCardMenuNote(note) }}
+                                ><MoreHorizontal size={17} /></button>
+                            </span>
+                        </span>
+                        <span className="folder-card-title">{title}</span>
+                        <span className="folder-card-date">{date}</span>
+                    </span>
+                </div>
+            </article>
+        )
+    }
+
     return (
         <div className="mt-5">
             {activeFilter === 'Folders' ? (
@@ -259,6 +312,10 @@ export const NotesList = ({ userId, searchQuery, activeFilter, onNotesCountParse
                         )
                     })()}
                 </div>
+            ) : viewMode === 'grid' ? (
+                <div className="folder-card-grid">
+                    {filteredNotes.map(renderFolderCard)}
+                </div>
             ) : (
                 // Standard View (All, Recents, Favourite)
                 <div className="flex flex-col">
@@ -296,6 +353,16 @@ export const NotesList = ({ userId, searchQuery, activeFilter, onNotesCountParse
                 currentFolder={folderModalNote?.folder || null}
                 existingFolders={existingFolders}
                 onSave={handleSaveFolder}
+            />
+            <NoteOptionsMenu
+                note={cardMenuNote as Note}
+                isOpen={!!cardMenuNote}
+                onClose={() => setCardMenuNote(null)}
+                onEdit={() => cardMenuNote && handleEdit(cardMenuNote)}
+                onToggleFavourite={() => cardMenuNote && handleToggleFavourite(cardMenuNote)}
+                onAddToFolder={() => { if (cardMenuNote) setFolderModalNote(cardMenuNote) }}
+                onDownload={() => cardMenuNote && handleDownload(cardMenuNote)}
+                onDelete={() => cardMenuNote && handleDelete(cardMenuNote)}
             />
         </div>
     )

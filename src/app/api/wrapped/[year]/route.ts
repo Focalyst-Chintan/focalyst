@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/server/auth';
 import { getAzurePool } from '@/lib/server/azure-db';
+import {
+  compileYearWrapped,
+  getActiveWrappedYear,
+  getWrappedWindow,
+} from '@/lib/wrapped/compileYearWrapped';
+
+export const maxDuration = 60;
+
+const inFlightCompiles = new Map<string, Promise<void>>();
 
 interface YearlyWrappedRow {
   id: string;
@@ -58,23 +67,85 @@ export async function GET(
     [auth.user.id, year]
   );
 
-  const row = res.rows[0];
-  if (!row) {
-    return NextResponse.json(
-      { error: 'Yearly Wrapped is not available yet for this year' },
-      { status: 404 }
-    );
-  }
-
-  const unlockAtMs = new Date(row.unlock_at).getTime();
-  const expiresAtMs = new Date(row.expires_at).getTime();
-  const nowMs = Date.now();
-
   const previewParam = req.nextUrl.searchParams.get('preview');
   const wantsPreview = previewParam === 'true' || previewParam === '1';
   const canPreview =
     wantsPreview &&
     (process.env.NODE_ENV !== 'production' || isConfiguredAdminUser(auth.user.id));
+
+  let row = res.rows[0];
+  if (!row) {
+    if (year !== getActiveWrappedYear()) {
+      return NextResponse.json(
+        { error: 'Yearly Wrapped is not available yet for this year' },
+        { status: 404 }
+      );
+    }
+
+    const defaultWindow = getWrappedWindow(year);
+    const nowMs = Date.now();
+    const inActiveWindow =
+      nowMs >= new Date(defaultWindow.unlockAt).getTime() &&
+      nowMs <= new Date(defaultWindow.expiresAt).getTime();
+
+    if (!canPreview && !inActiveWindow) {
+      return NextResponse.json(
+        { error: 'Yearly Wrapped is not available yet for this year' },
+        { status: 404 }
+      );
+    }
+
+    const compileKey = `${auth.user.id}:${year}`;
+    let compilePromise = inFlightCompiles.get(compileKey);
+    if (!compilePromise) {
+      compilePromise = compileYearWrapped({
+        year,
+        userId: auth.user.id,
+        dryRun: false,
+        skipAi: false,
+      })
+        .then(() => undefined)
+        .finally(() => {
+          inFlightCompiles.delete(compileKey);
+        });
+      inFlightCompiles.set(compileKey, compilePromise);
+    }
+
+    try {
+      await compilePromise;
+      const retryRes = await pool.query<YearlyWrappedRow>(
+        `SELECT id, user_id, year, timezone, unlock_at, expires_at,
+                archetype_key, overall_percentile, percentile_label,
+                payload, ai_verdict, ai_motto, compiled_at
+         FROM public.yearly_wrapped
+         WHERE user_id = $1 AND year = $2
+         LIMIT 1`,
+        [auth.user.id, year]
+      );
+      row = retryRes.rows[0];
+    } catch (err: unknown) {
+      console.error('[wrapped/[year]] lazy compile error:', {
+        userId: auth.user.id,
+        year,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return NextResponse.json(
+        { error: 'Yearly Wrapped is not available yet for this year' },
+        { status: 404 }
+      );
+    }
+
+    if (!row) {
+      return NextResponse.json(
+        { error: 'Yearly Wrapped is not available yet for this year' },
+        { status: 404 }
+      );
+    }
+  }
+
+  const unlockAtMs = new Date(row.unlock_at).getTime();
+  const expiresAtMs = new Date(row.expires_at).getTime();
+  const nowMs = Date.now();
 
   if (!canPreview) {
     if (nowMs < unlockAtMs) {

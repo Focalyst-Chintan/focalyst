@@ -8,54 +8,68 @@
 
 /* Begin PBXBuildFile section */
 		0CAF609BB4A749CD8B6C205E /* PomodoroWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C12577339B45FFB506BB08 /* PomodoroWidget.swift */; };
-		0DA736F6CFBBD96E12BDA764 /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
 		125D8CC8C3BB45B3B9568EDA /* CountdownWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0EED3A2929948428AC4E14E /* CountdownWidget.swift */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
-		1B4273A34386263565AB34D4 /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
+		285C04C6CE0D06D46BB9B196 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
+		2D3134D2DC36052E27DF3640 /* FocalystDeviceActivityReport.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 0C341259C96AA0C807C94E1E /* FocalystDeviceActivityReport.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		36578E7B4716FA49118B83FB /* FocalystShieldConfiguration.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CBC8DFBAA107BC07D658BD6B /* FocalystShieldConfiguration.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
+		4074B02AA65A01B6803EEA49 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A79626DB105880D4E26B20D6 /* SwiftUI.framework */; };
+		41FA1BCD2BC9D7DE331C56B3 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
+		44EF9B0464D9014A0CF77892 /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
 		4917ADF277EFFA1FCEEF64E7 /* libPods-ExpoWidgetsTarget.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C0744005CB25B171A140022F /* libPods-ExpoWidgetsTarget.a */; };
 		4AE3C9A7FCD60DB7F6619FF7 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A081821C2A7BB1F0053A085 /* ExpoModulesProvider.swift */; };
+		4D3E5E050822E100289947BB /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
+		513C8CB31BD8F886B92131F5 /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
 		54F5AC971E320789F6B2A139 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7724341967E55E39C0362AF5 /* PrivacyInfo.xcprivacy */; };
-		5680AEF977B6F752AD972063 /* FocalystShieldConfiguration.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CB9C028EA8C25045CFC1198D /* FocalystShieldConfiguration.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
 		57448E148A714AAEB06D0C2C /* HeatmapWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08980F61CF3540D4BA727FED /* HeatmapWidget.swift */; };
-		586220E4794FFE30C8F2E9A9 /* FocalystDeviceActivityMonitor.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A7F4409EA4A671FF1DD17525 /* FocalystDeviceActivityMonitor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
-		5A8ACDECC717436955311124 /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
+		62600F990388913F424D7F97 /* FocalystShieldAction.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4B8B7278FA898425AAFCEB9C /* FocalystShieldAction.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		68FB141A4105DC965EC9311A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
 		69C768A107D50D0076717DE6 /* libPods-Focalyst.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AF07F29B46735388D13A3BF3 /* libPods-Focalyst.a */; };
+		7030CD3BE534A0CC5A634DF2 /* FamilyControls.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4282F43BD4FDA15E852CF39 /* FamilyControls.framework */; };
 		703189CEB8D14CBD853CE723 /* ExpoWidgetsTarget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BA0CE8D3F2E1402D8E7A09C7 /* ExpoWidgetsTarget.appex */; };
-		743F256140EDD5C2DD3F6749 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
 		84590E9553DD422F8850BBA5 /* TodoWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0516A2174FD54938B81B4488 /* TodoWidget.swift */; };
-		878CD6FA6515B9B91ED963FC /* FocalystShieldAction.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DA42AB45EA5244519677426C /* FocalystShieldAction.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
-		8CB5D8251DAAB5C92D5DCE9B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
-		91E83556A085D46615AC40BF /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
+		89A8BD97074AF1E65D041278 /* FocalystDeviceActivityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D0D4CC39B848A4F55069EB9 /* FocalystDeviceActivityReport.swift */; };
+		9922E829FA58A0D556915663 /* ShieldConfigurationExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5937FD5077C75A158D39B5 /* ShieldConfigurationExtension.swift */; };
+		9F4B1D2A9141C8BE17FB5E8F /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
 		A1B2C3D4E5F6478899AABB01 /* VoiceNoteWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6478899AABB02 /* VoiceNoteWidget.swift */; };
+		A3DBC65E0E9288B5DA241991 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
+		B81160163720EE457CD67B19 /* ShieldActionExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FE33A7633C9EEE6ABC04610 /* ShieldActionExtension.swift */; };
 		B8AFD6D0BD814FDB815E7249 /* StreakWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B341F1DFE5E246B1B5D16AFF /* StreakWidget.swift */; };
-		B9338F66274F5AB5901D8C58 /* ShieldActionExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ECFFD45B9B4B57A1548182B /* ShieldActionExtension.swift */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
-		CE86B3FB6940B3AB1512C4DE /* ShieldConfigurationExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 838D1198E96BA3676C4121E5 /* ShieldConfigurationExtension.swift */; };
-		D257CB774A5762B05C571AB6 /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
+		BB5394DE1174C9DEC08A2345 /* DeviceActivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F913E702868118171AA35C0F /* DeviceActivity.framework */; };
+		BC4F1010C9CC09F50D975EFD /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
+		CC5AD9CAB3D4AD3E674CF3E3 /* FocalystDeviceActivityMonitor.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DD41935240B6F9FDBED9851A /* FocalystDeviceActivityMonitor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		D1DD53CAFA4C13E8281303DC /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */; };
 		D8A8F07F0CC14941813F6803 /* CalendarWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7425947E95E64087A8357669 /* CalendarWidget.swift */; };
-		E0B9BAB9F747A2389F53DC90 /* DeviceActivityMonitorExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95979A89BF8B8712A7EE1299 /* DeviceActivityMonitorExtension.swift */; };
+		DC84EE2F04D86A0C3A6ECDAD /* DeviceActivityMonitorExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6BCA1BAC74961F5FBD20A3B /* DeviceActivityMonitorExtension.swift */; };
 		E6E0CC665ABA511B6F74C055 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB6BC75FC4AA744E83D6D2D /* ExpoModulesProvider.swift */; };
-		E87591A9CECF1323777F5867 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E43752C924A7B95771CFCB34 /* Foundation.framework */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
-		FFD145309A1E667D25FC8CF4 /* ShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6AEC060166091822731A1F /* ShieldEngine.swift */; };
+		FB6D68CBD8FCB1171794B0B5 /* ExtensionKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 088CBBDB4F0D054A7435C9B8 /* ExtensionKit.framework */; };
 		FFDA429ACF88496AA2A3E969 /* index.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A6C9811BDEF43CD82DC85C7 /* index.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		1117D55D45290124136E63D0 /* PBXContainerItemProxy */ = {
+		71B1AFB7B346973D47CDA389 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 78C29F73F0547D84449B39E6;
+			remoteGlobalIDString = F45BCFC0405C6475E8AEB891;
 			remoteInfo = FocalystShieldAction;
 		};
-		4511BC304FB3ECC054094A62 /* PBXContainerItemProxy */ = {
+		BF45F2F8811DB247603B066E /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 07C75AFBC5C74028DCC38F0B;
-			remoteInfo = FocalystShieldConfiguration;
+			remoteGlobalIDString = 0A47DE7DA2BE76ABD04AC846;
+			remoteInfo = FocalystDeviceActivityReport;
+		};
+		D2472C74DA89A658B71CF17E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5F0C069B1DCD99267EA5A61B;
+			remoteInfo = FocalystDeviceActivityMonitor;
 		};
 		D6935F9BE3E54C33B97E7741 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -64,16 +78,27 @@
 			remoteGlobalIDString = 308A6603BE9E46B1B54B443E;
 			remoteInfo = ExpoWidgetsTarget;
 		};
-		EC82468796C9364B217D6145 /* PBXContainerItemProxy */ = {
+		FD710EF0A714F085EFEAC7D8 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 92E1379AD6F09E3C80CD5343;
-			remoteInfo = FocalystDeviceActivityMonitor;
+			remoteGlobalIDString = 4944C70B96CC9FBB93E89899;
+			remoteInfo = FocalystShieldConfiguration;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		2CB1CD3951EBDADAD000384E /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				2D3134D2DC36052E27DF3640 /* FocalystDeviceActivityReport.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		6B0E49D975044AE594C84465 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -81,9 +106,9 @@
 			dstSubfolderSpec = 13;
 			files = (
 				703189CEB8D14CBD853CE723 /* ExpoWidgetsTarget.appex in Embed Foundation Extensions */,
-				5680AEF977B6F752AD972063 /* FocalystShieldConfiguration.appex in Embed Foundation Extensions */,
-				878CD6FA6515B9B91ED963FC /* FocalystShieldAction.appex in Embed Foundation Extensions */,
-				586220E4794FFE30C8F2E9A9 /* FocalystDeviceActivityMonitor.appex in Embed Foundation Extensions */,
+				36578E7B4716FA49118B83FB /* FocalystShieldConfiguration.appex in Embed Foundation Extensions */,
+				62600F990388913F424D7F97 /* FocalystShieldAction.appex in Embed Foundation Extensions */,
+				CC5AD9CAB3D4AD3E674CF3E3 /* FocalystDeviceActivityMonitor.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -92,48 +117,56 @@
 
 /* Begin PBXFileReference section */
 		0516A2174FD54938B81B4488 /* TodoWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = TodoWidget.swift; path = TodoWidget.swift; sourceTree = "<group>"; };
-		071B9A960B29BC6612BEF3EC /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		088CBBDB4F0D054A7435C9B8 /* ExtensionKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ExtensionKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/ExtensionKit.framework; sourceTree = DEVELOPER_DIR; };
 		08980F61CF3540D4BA727FED /* HeatmapWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = HeatmapWidget.swift; path = HeatmapWidget.swift; sourceTree = "<group>"; };
-		0ECFFD45B9B4B57A1548182B /* ShieldActionExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShieldActionExtension.swift; sourceTree = "<group>"; };
+		0C341259C96AA0C807C94E1E /* FocalystDeviceActivityReport.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = FocalystDeviceActivityReport.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07F961A680F5B00A75B9A /* Focalyst.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Focalyst.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = Focalyst/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = Focalyst/Info.plist; sourceTree = "<group>"; };
+		17B7C4FF5FD9870CB9F021F0 /* FocalystDeviceActivityMonitor.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystDeviceActivityMonitor.entitlements; sourceTree = "<group>"; };
 		1A6C9811BDEF43CD82DC85C7 /* index.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = index.swift; path = index.swift; sourceTree = "<group>"; };
 		1EB6BC75FC4AA744E83D6D2D /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-Focalyst/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
-		27C1D94069786A596D443E74 /* FocalystShieldConfiguration.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystShieldConfiguration.entitlements; sourceTree = "<group>"; };
 		2C4FE4AD6C205FF95860E7CD /* Pods-ExpoWidgetsTarget.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ExpoWidgetsTarget.release.xcconfig"; path = "Target Support Files/Pods-ExpoWidgetsTarget/Pods-ExpoWidgetsTarget.release.xcconfig"; sourceTree = "<group>"; };
-		4B8A9A1C70189C72DC83546C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		36108066DAB679F629875216 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4B8B7278FA898425AAFCEB9C /* FocalystShieldAction.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystShieldAction.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		561895974A4D7EE35CBBBB0D /* Pods-Focalyst.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Focalyst.debug.xcconfig"; path = "Target Support Files/Pods-Focalyst/Pods-Focalyst.debug.xcconfig"; sourceTree = "<group>"; };
+		58F802DBBC5CA2BE9A5E1A32 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		5AF6785C3F4584C2184E08CD /* FocalystShieldAction.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystShieldAction.entitlements; sourceTree = "<group>"; };
 		5EF76B8BDF82B198722EFB75 /* SharedStorage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedStorage.swift; sourceTree = "<group>"; };
 		66CF9AA9B73C409C824B2BFD /* Info.plist */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.xml; name = Info.plist; path = Info.plist; sourceTree = "<group>"; };
 		6A081821C2A7BB1F0053A085 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-ExpoWidgetsTarget/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
 		7425947E95E64087A8357669 /* CalendarWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = CalendarWidget.swift; path = CalendarWidget.swift; sourceTree = "<group>"; };
 		7724341967E55E39C0362AF5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = Focalyst/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7B6AEC060166091822731A1F /* ShieldEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShieldEngine.swift; sourceTree = "<group>"; };
-		838D1198E96BA3676C4121E5 /* ShieldConfigurationExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShieldConfigurationExtension.swift; sourceTree = "<group>"; };
-		95979A89BF8B8712A7EE1299 /* DeviceActivityMonitorExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceActivityMonitorExtension.swift; sourceTree = "<group>"; };
-		9AC4685FA5A9253D5EBA01C3 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7D0D4CC39B848A4F55069EB9 /* FocalystDeviceActivityReport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FocalystDeviceActivityReport.swift; sourceTree = "<group>"; };
+		8FE33A7633C9EEE6ABC04610 /* ShieldActionExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShieldActionExtension.swift; sourceTree = "<group>"; };
+		9A5937FD5077C75A158D39B5 /* ShieldConfigurationExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShieldConfigurationExtension.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6478899AABB02 /* VoiceNoteWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = VoiceNoteWidget.swift; path = VoiceNoteWidget.swift; sourceTree = "<group>"; };
-		A7DA778047E94F4EC38E3FF7 /* FocalystDeviceActivityMonitor.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystDeviceActivityMonitor.entitlements; sourceTree = "<group>"; };
-		A7F4409EA4A671FF1DD17525 /* FocalystDeviceActivityMonitor.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystDeviceActivityMonitor.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A79626DB105880D4E26B20D6 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/SwiftUI.framework; sourceTree = DEVELOPER_DIR; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = Focalyst/SplashScreen.storyboard; sourceTree = "<group>"; };
+		ACEB925CBBCC486F37BCD361 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AF07F29B46735388D13A3BF3 /* libPods-Focalyst.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Focalyst.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B341F1DFE5E246B1B5D16AFF /* StreakWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = StreakWidget.swift; path = StreakWidget.swift; sourceTree = "<group>"; };
 		BA0CE8D3F2E1402D8E7A09C7 /* ExpoWidgetsTarget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = undefined; name = ExpoWidgetsTarget.appex; path = ExpoWidgetsTarget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
 		C0744005CB25B171A140022F /* libPods-ExpoWidgetsTarget.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-ExpoWidgetsTarget.a"; sourceTree = BUILT_PRODUCTS_DIR; };
-		CB9C028EA8C25045CFC1198D /* FocalystShieldConfiguration.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystShieldConfiguration.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C4282F43BD4FDA15E852CF39 /* FamilyControls.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = FamilyControls.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/FamilyControls.framework; sourceTree = DEVELOPER_DIR; };
+		CBC8DFBAA107BC07D658BD6B /* FocalystShieldConfiguration.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystShieldConfiguration.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D21DC52B16B48811CD0B1EA3 /* Pods-ExpoWidgetsTarget.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ExpoWidgetsTarget.debug.xcconfig"; path = "Target Support Files/Pods-ExpoWidgetsTarget/Pods-ExpoWidgetsTarget.debug.xcconfig"; sourceTree = "<group>"; };
+		D493567B6707C318159D78F0 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D72CAEAA8B64A957B4ADE0D8 /* Pods-Focalyst.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Focalyst.release.xcconfig"; path = "Target Support Files/Pods-Focalyst/Pods-Focalyst.release.xcconfig"; sourceTree = "<group>"; };
-		DA42AB45EA5244519677426C /* FocalystShieldAction.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystShieldAction.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		E2AF10452430605607A0E405 /* FocalystShieldAction.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystShieldAction.entitlements; sourceTree = "<group>"; };
+		DD41935240B6F9FDBED9851A /* FocalystDeviceActivityMonitor.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FocalystDeviceActivityMonitor.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E43752C924A7B95771CFCB34 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F0EED3A2929948428AC4E14E /* CountdownWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = CountdownWidget.swift; path = CountdownWidget.swift; sourceTree = "<group>"; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Focalyst/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* Focalyst-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Focalyst-Bridging-Header.h"; path = "Focalyst/Focalyst-Bridging-Header.h"; sourceTree = "<group>"; };
 		F3DCE917EEE0460785AEB1D4 /* ExpoWidgetsTarget.entitlements */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = ExpoWidgetsTarget.entitlements; path = ExpoWidgetsTarget.entitlements; sourceTree = "<group>"; };
+		F6BCA1BAC74961F5FBD20A3B /* DeviceActivityMonitorExtension.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceActivityMonitorExtension.swift; sourceTree = "<group>"; };
 		F6C12577339B45FFB506BB08 /* PomodoroWidget.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PomodoroWidget.swift; path = PomodoroWidget.swift; sourceTree = "<group>"; };
+		F6D7C39B34CA4E048E095058 /* FocalystShieldConfiguration.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystShieldConfiguration.entitlements; sourceTree = "<group>"; };
+		F913E702868118171AA35C0F /* DeviceActivity.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = DeviceActivity.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/DeviceActivity.framework; sourceTree = DEVELOPER_DIR; };
+		FF6B50EDCC6D0BA2B07F731C /* FocalystDeviceActivityReport.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = FocalystDeviceActivityReport.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -145,11 +178,39 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		2044BDD1F9B92F09599A1AC4 /* Frameworks */ = {
+		68E361099BE740865C70CD69 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				743F256140EDD5C2DD3F6749 /* Foundation.framework in Frameworks */,
+				68FB141A4105DC965EC9311A /* Foundation.framework in Frameworks */,
+				BB5394DE1174C9DEC08A2345 /* DeviceActivity.framework in Frameworks */,
+				FB6D68CBD8FCB1171794B0B5 /* ExtensionKit.framework in Frameworks */,
+				7030CD3BE534A0CC5A634DF2 /* FamilyControls.framework in Frameworks */,
+				4074B02AA65A01B6803EEA49 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		69E9816961E6AA19024806C7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				285C04C6CE0D06D46BB9B196 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81236DB914D1D60CABD591B9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A3DBC65E0E9288B5DA241991 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8BD32774C29FF417FB53961E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				41FA1BCD2BC9D7DE331C56B3 /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -161,25 +222,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		C09F82C8E5CCFA6B551AB284 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				E87591A9CECF1323777F5867 /* Foundation.framework in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		EA1634C07676DF151EE71604 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				8CB5D8251DAAB5C92D5DCE9B /* Foundation.framework in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0AD23996977EEE95DFF27FF6 /* FocalystShieldAction */ = {
+			isa = PBXGroup;
+			children = (
+				8FE33A7633C9EEE6ABC04610 /* ShieldActionExtension.swift */,
+				58F802DBBC5CA2BE9A5E1A32 /* Info.plist */,
+				5AF6785C3F4584C2184E08CD /* FocalystShieldAction.entitlements */,
+			);
+			name = FocalystShieldAction;
+			path = ../targets/FocalystShieldAction;
+			sourceTree = "<group>";
+		};
 		13B07FAE1A68108700A75B9A /* Focalyst */ = {
 			isa = PBXGroup;
 			children = (
@@ -192,6 +248,17 @@
 				7724341967E55E39C0362AF5 /* PrivacyInfo.xcprivacy */,
 			);
 			name = Focalyst;
+			sourceTree = "<group>";
+		};
+		23B70B079E11D94E93F6A362 /* FocalystDeviceActivityMonitor */ = {
+			isa = PBXGroup;
+			children = (
+				F6BCA1BAC74961F5FBD20A3B /* DeviceActivityMonitorExtension.swift */,
+				ACEB925CBBCC486F37BCD361 /* Info.plist */,
+				17B7C4FF5FD9870CB9F021F0 /* FocalystDeviceActivityMonitor.entitlements */,
+			);
+			name = FocalystDeviceActivityMonitor;
+			path = ../targets/FocalystDeviceActivityMonitor;
 			sourceTree = "<group>";
 		};
 		2644C12602431874D5D3CE7E /* FocalystShared */ = {
@@ -213,28 +280,6 @@
 				DA0B1B6E8561F8CEB1E5CA78 /* iOS */,
 			);
 			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		5811031C5E4A67F8969BBAF9 /* FocalystShieldAction */ = {
-			isa = PBXGroup;
-			children = (
-				0ECFFD45B9B4B57A1548182B /* ShieldActionExtension.swift */,
-				4B8A9A1C70189C72DC83546C /* Info.plist */,
-				E2AF10452430605607A0E405 /* FocalystShieldAction.entitlements */,
-			);
-			name = FocalystShieldAction;
-			path = ../targets/FocalystShieldAction;
-			sourceTree = "<group>";
-		};
-		5EC51C95201D0061DC25D1A0 /* FocalystDeviceActivityMonitor */ = {
-			isa = PBXGroup;
-			children = (
-				95979A89BF8B8712A7EE1299 /* DeviceActivityMonitorExtension.swift */,
-				071B9A960B29BC6612BEF3EC /* Info.plist */,
-				A7DA778047E94F4EC38E3FF7 /* FocalystDeviceActivityMonitor.entitlements */,
-			);
-			name = FocalystDeviceActivityMonitor;
-			path = ../targets/FocalystDeviceActivityMonitor;
 			sourceTree = "<group>";
 		};
 		7AD2E19A5427823E5BCF3B72 /* Focalyst */ = {
@@ -263,9 +308,10 @@
 				EC662EEBD360D93EDC22C11A /* Pods */,
 				9F9BA66946D1662360CAC7AC /* ExpoModulesProviders */,
 				2644C12602431874D5D3CE7E /* FocalystShared */,
-				CBD88D16C133E9EB556C6665 /* FocalystShieldConfiguration */,
-				5811031C5E4A67F8969BBAF9 /* FocalystShieldAction */,
-				5EC51C95201D0061DC25D1A0 /* FocalystDeviceActivityMonitor */,
+				93B31A8AC7FF62D56527F556 /* FocalystShieldConfiguration */,
+				0AD23996977EEE95DFF27FF6 /* FocalystShieldAction */,
+				23B70B079E11D94E93F6A362 /* FocalystDeviceActivityMonitor */,
+				920AE3A2CEC5D7429142166A /* FocalystDeviceActivityReport */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -277,11 +323,34 @@
 			children = (
 				13B07F961A680F5B00A75B9A /* Focalyst.app */,
 				BA0CE8D3F2E1402D8E7A09C7 /* ExpoWidgetsTarget.appex */,
-				CB9C028EA8C25045CFC1198D /* FocalystShieldConfiguration.appex */,
-				DA42AB45EA5244519677426C /* FocalystShieldAction.appex */,
-				A7F4409EA4A671FF1DD17525 /* FocalystDeviceActivityMonitor.appex */,
+				CBC8DFBAA107BC07D658BD6B /* FocalystShieldConfiguration.appex */,
+				4B8B7278FA898425AAFCEB9C /* FocalystShieldAction.appex */,
+				DD41935240B6F9FDBED9851A /* FocalystDeviceActivityMonitor.appex */,
+				0C341259C96AA0C807C94E1E /* FocalystDeviceActivityReport.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		920AE3A2CEC5D7429142166A /* FocalystDeviceActivityReport */ = {
+			isa = PBXGroup;
+			children = (
+				7D0D4CC39B848A4F55069EB9 /* FocalystDeviceActivityReport.swift */,
+				36108066DAB679F629875216 /* Info.plist */,
+				FF6B50EDCC6D0BA2B07F731C /* FocalystDeviceActivityReport.entitlements */,
+			);
+			name = FocalystDeviceActivityReport;
+			path = ../targets/FocalystDeviceActivityReport;
+			sourceTree = "<group>";
+		};
+		93B31A8AC7FF62D56527F556 /* FocalystShieldConfiguration */ = {
+			isa = PBXGroup;
+			children = (
+				9A5937FD5077C75A158D39B5 /* ShieldConfigurationExtension.swift */,
+				D493567B6707C318159D78F0 /* Info.plist */,
+				F6D7C39B34CA4E048E095058 /* FocalystShieldConfiguration.entitlements */,
+			);
+			name = FocalystShieldConfiguration;
+			path = ../targets/FocalystShieldConfiguration;
 			sourceTree = "<group>";
 		};
 		9A4C67577ABD4D4AA4A00FC9 /* ExpoWidgetsTarget */ = {
@@ -328,21 +397,14 @@
 			name = ExpoWidgetsTarget;
 			sourceTree = "<group>";
 		};
-		CBD88D16C133E9EB556C6665 /* FocalystShieldConfiguration */ = {
-			isa = PBXGroup;
-			children = (
-				838D1198E96BA3676C4121E5 /* ShieldConfigurationExtension.swift */,
-				9AC4685FA5A9253D5EBA01C3 /* Info.plist */,
-				27C1D94069786A596D443E74 /* FocalystShieldConfiguration.entitlements */,
-			);
-			name = FocalystShieldConfiguration;
-			path = ../targets/FocalystShieldConfiguration;
-			sourceTree = "<group>";
-		};
 		DA0B1B6E8561F8CEB1E5CA78 /* iOS */ = {
 			isa = PBXGroup;
 			children = (
 				E43752C924A7B95771CFCB34 /* Foundation.framework */,
+				F913E702868118171AA35C0F /* DeviceActivity.framework */,
+				C4282F43BD4FDA15E852CF39 /* FamilyControls.framework */,
+				A79626DB105880D4E26B20D6 /* SwiftUI.framework */,
+				088CBBDB4F0D054A7435C9B8 /* ExtensionKit.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -362,22 +424,22 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		07C75AFBC5C74028DCC38F0B /* FocalystShieldConfiguration */ = {
+		0A47DE7DA2BE76ABD04AC846 /* FocalystDeviceActivityReport */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = F3BC4453BB2799F76F2589BF /* Build configuration list for PBXNativeTarget "FocalystShieldConfiguration" */;
+			buildConfigurationList = 31176A6F8969149F631382DD /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityReport" */;
 			buildPhases = (
-				A04D1849D951DAEDCD421EC4 /* Sources */,
-				C09F82C8E5CCFA6B551AB284 /* Frameworks */,
-				B2ED44F59F7F042457B5B350 /* Resources */,
+				584BCDF926D102D17DF6D5EF /* Sources */,
+				68E361099BE740865C70CD69 /* Frameworks */,
+				EC35D9B1F7823027757C071C /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
-			name = FocalystShieldConfiguration;
-			productName = FocalystShieldConfiguration;
-			productReference = CB9C028EA8C25045CFC1198D /* FocalystShieldConfiguration.appex */;
-			productType = "com.apple.product-type.app-extension";
+			name = FocalystDeviceActivityReport;
+			productName = FocalystDeviceActivityReport;
+			productReference = 0C341259C96AA0C807C94E1E /* FocalystDeviceActivityReport.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
 		};
 		13B07F861A680F5B00A75B9A /* Focalyst */ = {
 			isa = PBXNativeTarget;
@@ -393,14 +455,16 @@
 				CDF8E2F970D94ADABC6C8B51 /* [Expo Dev Launcher] Strip Local Network Keys for Release */,
 				6B0E49D975044AE594C84465 /* Embed Foundation Extensions */,
 				E37255D4AF56C13032F402DD /* [CP] Embed Pods Frameworks */,
+				2CB1CD3951EBDADAD000384E /* Embed ExtensionKit Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				C5DA28EB1BDD414A977445EE /* PBXTargetDependency */,
-				6D4337FA13910862009EDF56 /* PBXTargetDependency */,
-				6A2BFE65B19EF1A37C08DDC6 /* PBXTargetDependency */,
-				8DE9C256A533FA730E2C78E4 /* PBXTargetDependency */,
+				7CC00E1664DE937CE6D9CD88 /* PBXTargetDependency */,
+				F86F47160B66D3435EC28248 /* PBXTargetDependency */,
+				D193E7CDDDC5B58AB1D76A3A /* PBXTargetDependency */,
+				AC72AED9A116236BF9ABD8EC /* PBXTargetDependency */,
 			);
 			name = Focalyst;
 			productName = Focalyst;
@@ -426,30 +490,30 @@
 			productReference = BA0CE8D3F2E1402D8E7A09C7 /* ExpoWidgetsTarget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		78C29F73F0547D84449B39E6 /* FocalystShieldAction */ = {
+		4944C70B96CC9FBB93E89899 /* FocalystShieldConfiguration */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AA362674EF9621DF0537250E /* Build configuration list for PBXNativeTarget "FocalystShieldAction" */;
+			buildConfigurationList = 97EE3568155E8E693B7BEE36 /* Build configuration list for PBXNativeTarget "FocalystShieldConfiguration" */;
 			buildPhases = (
-				F0AEF61934B9EED445E7FEC0 /* Sources */,
-				EA1634C07676DF151EE71604 /* Frameworks */,
-				7FBA15CD8A0C72D1B6AE5EBA /* Resources */,
+				1BCA718C5FBDB45CAF69C07A /* Sources */,
+				81236DB914D1D60CABD591B9 /* Frameworks */,
+				0EDEA3C4A2C1742122FD50F4 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
-			name = FocalystShieldAction;
-			productName = FocalystShieldAction;
-			productReference = DA42AB45EA5244519677426C /* FocalystShieldAction.appex */;
+			name = FocalystShieldConfiguration;
+			productName = FocalystShieldConfiguration;
+			productReference = CBC8DFBAA107BC07D658BD6B /* FocalystShieldConfiguration.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		92E1379AD6F09E3C80CD5343 /* FocalystDeviceActivityMonitor */ = {
+		5F0C069B1DCD99267EA5A61B /* FocalystDeviceActivityMonitor */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 54052609BB671D6AC030CD44 /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityMonitor" */;
+			buildConfigurationList = E77D3ACA335603D3B88031AC /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityMonitor" */;
 			buildPhases = (
-				A4A21938FCD8DC424D4FC4B4 /* Sources */,
-				2044BDD1F9B92F09599A1AC4 /* Frameworks */,
-				CE5D96D049C1628183D7374C /* Resources */,
+				D7ECC9EAFB8B49AF42BA8DBF /* Sources */,
+				69E9816961E6AA19024806C7 /* Frameworks */,
+				18CC977D778AADA13C399611 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -457,7 +521,24 @@
 			);
 			name = FocalystDeviceActivityMonitor;
 			productName = FocalystDeviceActivityMonitor;
-			productReference = A7F4409EA4A671FF1DD17525 /* FocalystDeviceActivityMonitor.appex */;
+			productReference = DD41935240B6F9FDBED9851A /* FocalystDeviceActivityMonitor.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F45BCFC0405C6475E8AEB891 /* FocalystShieldAction */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6AD85ABCEF5BB14088B1EAC4 /* Build configuration list for PBXNativeTarget "FocalystShieldAction" */;
+			buildPhases = (
+				17F168C11373FE80D58065DD /* Sources */,
+				8BD32774C29FF417FB53961E /* Frameworks */,
+				07031003880569C8945729AD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FocalystShieldAction;
+			productName = FocalystShieldAction;
+			productReference = 4B8B7278FA898425AAFCEB9C /* FocalystShieldAction.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -468,6 +549,10 @@
 			attributes = {
 				LastUpgradeCheck = 1130;
 				TargetAttributes = {
+					0A47DE7DA2BE76ABD04AC846 = {
+						DevelopmentTeam = 9S6XJABC22;
+						ProvisioningStyle = Automatic;
+					};
 					13B07F861A680F5B00A75B9A = {
 						DevelopmentTeam = 9S6XJABC22;
 						LastSwiftMigration = 1250;
@@ -476,6 +561,14 @@
 					308A6603BE9E46B1B54B443E = {
 						DevelopmentTeam = 9S6XJABC22;
 						LastSwiftMigration = 1250;
+						ProvisioningStyle = Automatic;
+					};
+					4944C70B96CC9FBB93E89899 = {
+						DevelopmentTeam = 9S6XJABC22;
+						ProvisioningStyle = Automatic;
+					};
+					5F0C069B1DCD99267EA5A61B = {
+						DevelopmentTeam = 9S6XJABC22;
 						ProvisioningStyle = Automatic;
 					};
 					9B89B0FEDD2CC255F36B0E7F = {
@@ -487,6 +580,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					CB52367C3173A32BFBA47109 = {
+						DevelopmentTeam = 9S6XJABC22;
+						ProvisioningStyle = Automatic;
+					};
+					F45BCFC0405C6475E8AEB891 = {
 						DevelopmentTeam = 9S6XJABC22;
 						ProvisioningStyle = Automatic;
 					};
@@ -507,14 +604,29 @@
 			targets = (
 				13B07F861A680F5B00A75B9A /* Focalyst */,
 				308A6603BE9E46B1B54B443E /* ExpoWidgetsTarget */,
-				07C75AFBC5C74028DCC38F0B /* FocalystShieldConfiguration */,
-				78C29F73F0547D84449B39E6 /* FocalystShieldAction */,
-				92E1379AD6F09E3C80CD5343 /* FocalystDeviceActivityMonitor */,
+				4944C70B96CC9FBB93E89899 /* FocalystShieldConfiguration */,
+				F45BCFC0405C6475E8AEB891 /* FocalystShieldAction */,
+				5F0C069B1DCD99267EA5A61B /* FocalystDeviceActivityMonitor */,
+				0A47DE7DA2BE76ABD04AC846 /* FocalystDeviceActivityReport */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		07031003880569C8945729AD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0EDEA3C4A2C1742122FD50F4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		13B07F8E1A680F5B00A75B9A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -526,21 +638,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		7FBA15CD8A0C72D1B6AE5EBA /* Resources */ = {
+		18CC977D778AADA13C399611 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B2ED44F59F7F042457B5B350 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		CE5D96D049C1628183D7374C /* Resources */ = {
+		EC35D9B1F7823027757C071C /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -813,61 +918,75 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A04D1849D951DAEDCD421EC4 /* Sources */ = {
+		17F168C11373FE80D58065DD /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CE86B3FB6940B3AB1512C4DE /* ShieldConfigurationExtension.swift in Sources */,
-				5A8ACDECC717436955311124 /* SharedStorage.swift in Sources */,
-				0DA736F6CFBBD96E12BDA764 /* ShieldEngine.swift in Sources */,
+				B81160163720EE457CD67B19 /* ShieldActionExtension.swift in Sources */,
+				D1DD53CAFA4C13E8281303DC /* SharedStorage.swift in Sources */,
+				4D3E5E050822E100289947BB /* ShieldEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A4A21938FCD8DC424D4FC4B4 /* Sources */ = {
+		1BCA718C5FBDB45CAF69C07A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E0B9BAB9F747A2389F53DC90 /* DeviceActivityMonitorExtension.swift in Sources */,
-				1B4273A34386263565AB34D4 /* SharedStorage.swift in Sources */,
-				FFD145309A1E667D25FC8CF4 /* ShieldEngine.swift in Sources */,
+				9922E829FA58A0D556915663 /* ShieldConfigurationExtension.swift in Sources */,
+				BC4F1010C9CC09F50D975EFD /* SharedStorage.swift in Sources */,
+				513C8CB31BD8F886B92131F5 /* ShieldEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F0AEF61934B9EED445E7FEC0 /* Sources */ = {
+		584BCDF926D102D17DF6D5EF /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B9338F66274F5AB5901D8C58 /* ShieldActionExtension.swift in Sources */,
-				D257CB774A5762B05C571AB6 /* SharedStorage.swift in Sources */,
-				91E83556A085D46615AC40BF /* ShieldEngine.swift in Sources */,
+				89A8BD97074AF1E65D041278 /* FocalystDeviceActivityReport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D7ECC9EAFB8B49AF42BA8DBF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DC84EE2F04D86A0C3A6ECDAD /* DeviceActivityMonitorExtension.swift in Sources */,
+				9F4B1D2A9141C8BE17FB5E8F /* SharedStorage.swift in Sources */,
+				44EF9B0464D9014A0CF77892 /* ShieldEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		6A2BFE65B19EF1A37C08DDC6 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			name = FocalystShieldAction;
-			target = 78C29F73F0547D84449B39E6 /* FocalystShieldAction */;
-			targetProxy = 1117D55D45290124136E63D0 /* PBXContainerItemProxy */;
-		};
-		6D4337FA13910862009EDF56 /* PBXTargetDependency */ = {
+		7CC00E1664DE937CE6D9CD88 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = FocalystShieldConfiguration;
-			target = 07C75AFBC5C74028DCC38F0B /* FocalystShieldConfiguration */;
-			targetProxy = 4511BC304FB3ECC054094A62 /* PBXContainerItemProxy */;
+			target = 4944C70B96CC9FBB93E89899 /* FocalystShieldConfiguration */;
+			targetProxy = FD710EF0A714F085EFEAC7D8 /* PBXContainerItemProxy */;
 		};
-		8DE9C256A533FA730E2C78E4 /* PBXTargetDependency */ = {
+		AC72AED9A116236BF9ABD8EC /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			name = FocalystDeviceActivityMonitor;
-			target = 92E1379AD6F09E3C80CD5343 /* FocalystDeviceActivityMonitor */;
-			targetProxy = EC82468796C9364B217D6145 /* PBXContainerItemProxy */;
+			name = FocalystDeviceActivityReport;
+			target = 0A47DE7DA2BE76ABD04AC846 /* FocalystDeviceActivityReport */;
+			targetProxy = BF45F2F8811DB247603B066E /* PBXContainerItemProxy */;
 		};
 		C5DA28EB1BDD414A977445EE /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 308A6603BE9E46B1B54B443E /* ExpoWidgetsTarget */;
 			targetProxy = D6935F9BE3E54C33B97E7741 /* PBXContainerItemProxy */;
+		};
+		D193E7CDDDC5B58AB1D76A3A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = FocalystDeviceActivityMonitor;
+			target = 5F0C069B1DCD99267EA5A61B /* FocalystDeviceActivityMonitor */;
+			targetProxy = D2472C74DA89A658B71CF17E /* PBXContainerItemProxy */;
+		};
+		F86F47160B66D3435EC28248 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = FocalystShieldAction;
+			target = F45BCFC0405C6475E8AEB891 /* FocalystShieldAction */;
+			targetProxy = 71B1AFB7B346973D47CDA389 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -881,7 +1000,7 @@
 				CODE_SIGN_ENTITLEMENTS = Focalyst/Focalyst.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_BITCODE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -895,7 +1014,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.4;
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -921,7 +1040,7 @@
 				CODE_SIGN_ENTITLEMENTS = Focalyst/Focalyst.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				INFOPLIST_FILE = Focalyst/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
@@ -930,7 +1049,7 @@
 					"@executable_path/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.4;
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -946,46 +1065,47 @@
 			};
 			name = Release;
 		};
-		162E1DAF44A707834DC9A357 /* Debug */ = {
+		3939EC1C540BBE39E35C696A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystDeviceActivityMonitor/FocalystDeviceActivityMonitor.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystDeviceActivityReport/FocalystDeviceActivityReport.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystDeviceActivityMonitor/Info.plist";
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystDeviceActivityReport/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.10;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
-				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.DeviceActivityMonitor;
-				PRODUCT_MODULE_NAME = FocalystDeviceActivityMonitor;
+				MARKETING_VERSION = 1.1.13;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.DeviceActivityReport;
+				PRODUCT_MODULE_NAME = FocalystDeviceActivityReport;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
 			};
-			name = Debug;
+			name = Release;
 		};
-		2F3B693A5CCD963EE8D47522 /* Release */ = {
+		40306F59E2B0C7C2A2D7DE18 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldConfiguration/FocalystShieldConfiguration.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -997,7 +1117,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldConfiguration;
 				PRODUCT_MODULE_NAME = FocalystShieldConfiguration;
@@ -1011,47 +1131,14 @@
 			};
 			name = Release;
 		};
-		654B60252B6E73C76CBD258D /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldAction/FocalystShieldAction.entitlements";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
-				DEFINES_MODULE = YES;
-				DEVELOPMENT_TEAM = 9S6XJABC22;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldAction/Info.plist";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.1.10;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
-				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldAction;
-				PRODUCT_MODULE_NAME = FocalystShieldAction;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				VALIDATE_PRODUCT = YES;
-			};
-			name = Release;
-		};
-		6944252E8C8126C66FDDF7C4 /* Release */ = {
+		46C9A8791C94A277418E6993 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystDeviceActivityMonitor/FocalystDeviceActivityMonitor.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -1063,43 +1150,42 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.10;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				MARKETING_VERSION = 1.1.13;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.DeviceActivityMonitor;
 				PRODUCT_MODULE_NAME = FocalystDeviceActivityMonitor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				VALIDATE_PRODUCT = YES;
 			};
-			name = Release;
+			name = Debug;
 		};
-		7749476820D1B9026EE60DBC /* Debug */ = {
+		579952ACAE72FD780D0C12EF /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldAction/FocalystShieldAction.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldConfiguration/FocalystShieldConfiguration.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldAction/Info.plist";
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldConfiguration/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
-				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldAction;
-				PRODUCT_MODULE_NAME = FocalystShieldAction;
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldConfiguration;
+				PRODUCT_MODULE_NAME = FocalystShieldConfiguration;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -1117,14 +1203,14 @@
 				CODE_SIGN_ENTITLEMENTS = ExpoWidgetsTarget/ExpoWidgetsTarget.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpoWidgetsTarget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ExpoWidgetsTarget;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ExpoWidgetsTarget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1270,29 +1356,127 @@
 			};
 			name = Release;
 		};
-		CF1C43F9B8D22C41803BA8F0 /* Debug */ = {
+		A41C502127C0600BE238CE10 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldConfiguration/FocalystShieldConfiguration.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldAction/FocalystShieldAction.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldConfiguration/Info.plist";
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldAction/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldAction;
+				PRODUCT_MODULE_NAME = FocalystShieldAction;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A8C2769F55C092DE0FB7E1BC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystDeviceActivityReport/FocalystDeviceActivityReport.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 69;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = 9S6XJABC22;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystDeviceActivityReport/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.13;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
-				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldConfiguration;
-				PRODUCT_MODULE_NAME = FocalystShieldConfiguration;
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.DeviceActivityReport;
+				PRODUCT_MODULE_NAME = FocalystDeviceActivityReport;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AAA83EF3F4CA3263FC499BEA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystDeviceActivityMonitor/FocalystDeviceActivityMonitor.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 69;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = 9S6XJABC22;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystDeviceActivityMonitor/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.13;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.DeviceActivityMonitor;
+				PRODUCT_MODULE_NAME = FocalystDeviceActivityMonitor;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		BFDCEF0BF8A123D15614481E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../targets/FocalystShieldAction/FocalystShieldAction.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 69;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = 9S6XJABC22;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "$(SRCROOT)/../targets/FocalystShieldAction/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.13;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ShieldAction;
+				PRODUCT_MODULE_NAME = FocalystShieldAction;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -1310,14 +1494,14 @@
 				CODE_SIGN_ENTITLEMENTS = ExpoWidgetsTarget/ExpoWidgetsTarget.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 69;
 				DEVELOPMENT_TEAM = 9S6XJABC22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpoWidgetsTarget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ExpoWidgetsTarget;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
-				MARKETING_VERSION = 1.1.10;
+				MARKETING_VERSION = 1.1.13;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = online.focalyst.ExpoWidgetsTarget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1339,11 +1523,11 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		54052609BB671D6AC030CD44 /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityMonitor" */ = {
+		31176A6F8969149F631382DD /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityReport" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				6944252E8C8126C66FDDF7C4 /* Release */,
-				162E1DAF44A707834DC9A357 /* Debug */,
+				3939EC1C540BBE39E35C696A /* Release */,
+				A8C2769F55C092DE0FB7E1BC /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1357,6 +1541,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		6AD85ABCEF5BB14088B1EAC4 /* Build configuration list for PBXNativeTarget "FocalystShieldAction" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A41C502127C0600BE238CE10 /* Release */,
+				BFDCEF0BF8A123D15614481E /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		83CBB9FA1A601CBA00E9B192 /* Build configuration list for PBXProject "Focalyst" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1366,20 +1559,20 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		AA362674EF9621DF0537250E /* Build configuration list for PBXNativeTarget "FocalystShieldAction" */ = {
+		97EE3568155E8E693B7BEE36 /* Build configuration list for PBXNativeTarget "FocalystShieldConfiguration" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				654B60252B6E73C76CBD258D /* Release */,
-				7749476820D1B9026EE60DBC /* Debug */,
+				40306F59E2B0C7C2A2D7DE18 /* Release */,
+				579952ACAE72FD780D0C12EF /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		F3BC4453BB2799F76F2589BF /* Build configuration list for PBXNativeTarget "FocalystShieldConfiguration" */ = {
+		E77D3ACA335603D3B88031AC /* Build configuration list for PBXNativeTarget "FocalystDeviceActivityMonitor" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				2F3B693A5CCD963EE8D47522 /* Release */,
-				CF1C43F9B8D22C41803BA8F0 /* Debug */,
+				AAA83EF3F4CA3263FC499BEA /* Release */,
+				46C9A8791C94A277418E6993 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

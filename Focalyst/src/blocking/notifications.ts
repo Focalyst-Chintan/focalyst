@@ -20,7 +20,9 @@ export async function requestNotificationPermission() {
   try {
     const current = await Notifications.getPermissionsAsync();
     if (current.granted || !current.canAskAgain) return current.granted;
-    const next = await Notifications.requestPermissionsAsync();
+    const next = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
     return next.granted;
   } catch {
     return false;

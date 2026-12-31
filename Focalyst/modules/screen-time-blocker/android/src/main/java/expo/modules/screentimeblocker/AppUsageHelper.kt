@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -18,6 +19,7 @@ import android.text.TextUtils
 import android.view.inputmethod.InputMethodManager
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Calendar
 
 data class InstalledApp(
   val packageName: String,
@@ -40,6 +42,18 @@ object AppUsageHelper {
   private const val USAGE_WINDOW_DAYS = 7
   private const val MOST_USED_COUNT = 8
   private const val DAY_MS = 24 * 60 * 60 * 1000L
+  private const val MIN_VISIBLE_USAGE_MS = 60_000L
+
+  private const val EVENT_ACTIVITY_RESUMED = 1
+  private const val EVENT_ACTIVITY_PAUSED = 2
+  private const val EVENT_SCREEN_NON_INTERACTIVE = 16
+  private const val EVENT_ACTIVITY_STOPPED = 23
+  private const val EVENT_DEVICE_SHUTDOWN = 26
+
+  private val PACKAGE_INSTALLERS = setOf(
+    "com.android.packageinstaller",
+    "com.google.android.packageinstaller",
+  )
 
   /** System surfaces that must never be blocked, whatever the user picks. */
   val ALWAYS_EXCLUDED = setOf("com.android.settings", "com.android.systemui")
@@ -207,6 +221,185 @@ object AppUsageHelper {
     return mapOf(
       "mostUsed" to mostUsed.map { it.toMap() },
       "allApps" to allApps.map { it.toMap() },
+    )
+  }
+
+  /**
+   * Per-device foreground screen time breakdown for `"today"` (since local midnight) or `"7d"`
+   * (last 7 local calendar days inclusive). Reconstructs foreground intervals from UsageEvents so
+   * intra-app Activity transitions aren't double-counted and screen-off sleep isn't included.
+   */
+  fun getScreenTimeUsageDetails(context: Context, range: String): Map<String, Any?> {
+    val normalizedRange = if (range == "7d") "7d" else "today"
+    if (!hasUsageAccess(context)) {
+      return mapOf(
+        "hasPermission" to false,
+        "range" to normalizedRange,
+        "totalDurationMs" to 0L,
+        "updatedAtMs" to System.currentTimeMillis(),
+        "apps" to emptyList<Map<String, Any?>>(),
+      )
+    }
+
+    val now = System.currentTimeMillis()
+    val cal = Calendar.getInstance().apply {
+      timeInMillis = now
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+      if (normalizedRange == "7d") {
+        add(Calendar.DAY_OF_YEAR, -6)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+    }
+    val startMs = cal.timeInMillis
+    val endMs = maxOf(now, startMs)
+
+    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+    val durations = mutableMapOf<String, Long>()
+    var eventCount = 0
+    var earliestEventMs = Long.MAX_VALUE
+
+    if (usm != null && endMs > startMs) {
+      val activeActivities = mutableMapOf<String, MutableSet<String>>()
+      val packageStartMs = mutableMapOf<String, Long>()
+
+      fun flushAllOpen(atMs: Long) {
+        for ((openPkg, start) in packageStartMs) {
+          val delta = (atMs - start).coerceAtLeast(0L)
+          if (delta > 0L) {
+            durations[openPkg] = (durations[openPkg] ?: 0L) + delta
+          }
+        }
+        packageStartMs.clear()
+        activeActivities.clear()
+      }
+
+      try {
+        val events = usm.queryEvents(startMs, endMs)
+        if (events != null) {
+          val event = UsageEvents.Event()
+          while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            eventCount++
+            if (event.timeStamp < earliestEventMs) {
+              earliestEventMs = event.timeStamp
+            }
+            val ts = event.timeStamp.coerceIn(startMs, endMs)
+            when (event.eventType) {
+              EVENT_SCREEN_NON_INTERACTIVE, EVENT_DEVICE_SHUTDOWN -> {
+                flushAllOpen(ts)
+              }
+              EVENT_ACTIVITY_RESUMED -> {
+                val pkg = event.packageName ?: continue
+                val key = event.className ?: "_default"
+                val set = activeActivities.getOrPut(pkg) { mutableSetOf() }
+                if (set.isEmpty()) {
+                  packageStartMs[pkg] = ts
+                }
+                set.add(key)
+              }
+              EVENT_ACTIVITY_PAUSED, EVENT_ACTIVITY_STOPPED -> {
+                val pkg = event.packageName ?: continue
+                val set = activeActivities[pkg] ?: continue
+                val cls = event.className
+                if (cls == null) {
+                  set.clear()
+                } else {
+                  set.remove(cls)
+                }
+                if (set.isEmpty()) {
+                  activeActivities.remove(pkg)
+                  val start = packageStartMs.remove(pkg)
+                  if (start != null) {
+                    val delta = (ts - start).coerceAtLeast(0L)
+                    if (delta > 0L) {
+                      durations[pkg] = (durations[pkg] ?: 0L) + delta
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (_: Exception) {
+        // Fall through safely if OEM UsageEvents throws
+      }
+
+      val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      if (powerManager?.isInteractive == true) {
+        flushAllOpen(endMs)
+      } else {
+        packageStartMs.clear()
+        activeActivities.clear()
+      }
+
+      // 7-day OEM retention safeguard: if UsageEvents didn't cover the full 7-day window, fall back
+      // to aggregated daily buckets within [startMs, endMs].
+      if (normalizedRange == "7d" && (eventCount == 0 || earliestEventMs > startMs + DAY_MS)) {
+        try {
+          val dailyBuckets = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startMs, endMs)
+          if (dailyBuckets != null) {
+            val fallbackDurations = mutableMapOf<String, Long>()
+            for (bucket in dailyBuckets) {
+              val pkg = bucket.packageName ?: continue
+              val fg = bucket.totalTimeInForeground
+              if (fg > 0L && bucket.lastTimeStamp >= startMs && bucket.firstTimeStamp <= endMs) {
+                fallbackDurations[pkg] = (fallbackDurations[pkg] ?: 0L) + fg
+              }
+            }
+            if (eventCount == 0 || fallbackDurations.isNotEmpty()) {
+              durations.clear()
+              durations.putAll(fallbackDurations)
+            }
+          }
+        } catch (_: Exception) {
+          // Keep reconstructed event durations if queryUsageStats throws
+        }
+      }
+    }
+
+    val pm = context.packageManager
+    val excluded = buildSet {
+      add("com.android.systemui")
+      defaultLauncherPackage(context)?.let { add(it) }
+      addAll(PACKAGE_INSTALLERS)
+      addAll(enabledKeyboardPackages(context))
+    }
+
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val launchableByPkg = pm.queryIntentActivities(launcherIntent, 0)
+      .distinctBy { it.activityInfo.packageName }
+      .associateBy { it.activityInfo.packageName }
+
+    val filteredEntries = durations.entries
+      .asSequence()
+      .filter { (pkg, ms) -> ms >= MIN_VISIBLE_USAGE_MS && pkg !in excluded && pkg in launchableByPkg }
+      .sortedByDescending { it.value }
+      .toList()
+
+    var totalDurationMs = 0L
+    val apps = filteredEntries.map { (pkg, durationMs) ->
+      totalDurationMs += durationMs
+      val info = launchableByPkg.getValue(pkg)
+      mapOf<String, Any?>(
+        "packageName" to pkg,
+        "appName" to info.loadLabel(pm).toString(),
+        "durationMs" to durationMs,
+        "iconUri" to cachedIconUri(context, pkg) { info.loadIcon(pm) },
+      )
+    }
+
+    return mapOf(
+      "hasPermission" to true,
+      "range" to normalizedRange,
+      "totalDurationMs" to totalDurationMs,
+      "updatedAtMs" to System.currentTimeMillis(),
+      "apps" to apps,
     )
   }
 

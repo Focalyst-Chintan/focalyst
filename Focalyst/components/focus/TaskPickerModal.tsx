@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatShortDate, normalizeYYYYMMDD } from '../plan/TaskForm';
 
 export type FocusTaskOption = {
   id: string;
@@ -31,8 +32,9 @@ export type TaskPickerModalProps = {
 
 function formatMeta(task: FocusTaskOption): string | null {
   const parts: string[] = [];
-  if (task.due_date) {
-    parts.push(task.due_date);
+  const normalizedDue = normalizeYYYYMMDD(task.due_date);
+  if (normalizedDue) {
+    parts.push(formatShortDate(normalizedDue));
   }
   if (task.priority && task.priority.toLowerCase() !== 'none') {
     const label = task.priority.charAt(0).toUpperCase() + task.priority.slice(1).toLowerCase();
@@ -130,7 +132,7 @@ export function TaskPickerModal({
             {selectedTaskId === null && <Ionicons name="checkmark-circle" size={20} color="#3781fc" />}
           </Pressable>
 
-          {loading ? (
+          {loading && tasks.length === 0 ? (
             <View style={styles.emptyBox}>
               <ActivityIndicator size="small" color="#3781fc" />
             </View>
@@ -148,6 +150,10 @@ export function TaskPickerModal({
               style={{ maxHeight: maxListHeight }}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
+              initialNumToRender={12}
+              maxToRenderPerBatch={12}
+              windowSize={5}
+              removeClippedSubviews={true}
               renderItem={({ item }) => {
                 const isSelected = selectedTaskId === item.id;
                 const meta = formatMeta(item);

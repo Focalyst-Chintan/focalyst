@@ -1,5 +1,6 @@
 import 'server-only';
 import { transcribeWithAzureSpeech } from '@/lib/server/azure-speech';
+import { PURE_MUTATION_TOOLS, getMutatedDomainForTool } from '@/lib/ai/chatTools';
 
 // Common Whisper hallucinations when audio is silent
 export const WHISPER_SILENCE_PHRASES = new Set([
@@ -24,14 +25,33 @@ export function cleanWhisperTranscript(rawText: string): string {
 }
 
 export const ALLOWED_OPENROUTER_MODELS = {
-  CHAT: 'meta-llama/llama-3.3-70b-instruct',
+  CHAT: process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct',
   TRANSCRIPTION: 'openai/whisper-large-v3-turbo',
+} as const;
+
+export const OPENROUTER_FAST_PROVIDER = {
+  order: ['Groq', 'Cerebras', 'Fireworks', 'Together'],
+  allow_fallbacks: true,
+  sort: 'latency',
 } as const;
 
 const OPENROUTER_CHAT_MODEL_LIGHT = ALLOWED_OPENROUTER_MODELS.CHAT;
 const OPENROUTER_CHAT_MODEL_HEAVY = ALLOWED_OPENROUTER_MODELS.CHAT;
 const OPENROUTER_TRANSCRIBE_MODEL = ALLOWED_OPENROUTER_MODELS.TRANSCRIPTION;
 const GEMINI_CHAT_MODEL = 'gemini-2.5-flash';
+
+export type ChatSSEEvent =
+  | { type: 'status'; text: string }
+  | { type: 'step_done'; label: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; mutated: string[] }
+  | { type: 'error'; message: string };
+
+const sseEncoder = new TextEncoder();
+
+export function encodeSSEEvent(event: ChatSSEEvent): Uint8Array {
+  return sseEncoder.encode(`data: ${JSON.stringify(event)}\n\n`);
+}
 
 export interface ChatMessageParam {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -46,7 +66,7 @@ export interface ChatMessageParam {
 }
 
 export interface StreamChatWithToolsOptions {
-  tools: Array<{
+  tools?: Array<{
     type: 'function';
     function: {
       name: string;
@@ -54,8 +74,10 @@ export interface StreamChatWithToolsOptions {
       parameters: Record<string, any>;
     };
   }>;
-  executeTool: (name: string, args: Record<string, any>) => Promise<Record<string, any>>;
+  executeTool?: (name: string, args: Record<string, any>) => Promise<Record<string, any>>;
   maxToolRounds?: number;
+  initialEvents?: ChatSSEEvent[];
+  maxTokens?: number;
 }
 
 export interface StreamChatResult {
@@ -63,72 +85,367 @@ export interface StreamChatResult {
   provider: 'openrouter' | 'gemini';
 }
 
-function textToStream(text: string): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      if (text) controller.enqueue(encoder.encode(text));
-      controller.close();
-    },
-  });
+function getStatusTextForTool(fnName: string, rawArgs?: string): string {
+  switch (fnName) {
+    case 'create_tasks': {
+      let count = 0;
+      if (rawArgs) {
+        try {
+          const parsed = JSON.parse(rawArgs);
+          if (Array.isArray(parsed?.tasks)) count = parsed.tasks.length;
+        } catch {}
+      }
+      return count > 1 ? `Adding ${count} tasks to your Plan` : 'Adding tasks to your Plan';
+    }
+    case 'create_task':
+      return 'Adding task to your Plan';
+    case 'complete_task':
+      return 'Marking task completed';
+    case 'update_task':
+      return 'Updating task in your Plan';
+    case 'create_habit':
+      return 'Adding habit to your tracker';
+    case 'create_calendar_event':
+      return 'Setting calendar reminder';
+    case 'update_calendar_event':
+      return 'Updating calendar reminder';
+    case 'create_countdown':
+      return 'Setting event countdown';
+    case 'get_habit_analytics':
+      return 'Working out streaks from habit logs';
+    default:
+      return 'Updating your workspace';
+  }
 }
 
-async function runToolCompletionRound(
-  provider: 'openrouter' | 'gemini',
-  conversation: ChatMessageParam[],
-  tools: StreamChatWithToolsOptions['tools'],
-  orModel: string
-): Promise<any> {
-  const isOpenRouter = provider === 'openrouter';
-  const apiKey = isOpenRouter ? process.env.OPENROUTER_API_KEY : process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error(`${provider} API key missing`);
+function getStepDoneLabelForTool(fnName: string, result: Record<string, any>): string {
+  if (!result?.ok) {
+    return `Checked ${fnName.replace(/_/g, ' ')}`;
+  }
+  switch (fnName) {
+    case 'create_tasks': {
+      const count = Array.isArray(result.tasks) ? result.tasks.length : result.count || 1;
+      return `Added ${count} ${count === 1 ? 'task' : 'tasks'} to Plan`;
+    }
+    case 'create_task':
+      return result.task?.title ? `Added "${result.task.title}" to Plan` : 'Added task to Plan';
+    case 'complete_task':
+      return result.task?.title ? `Completed "${result.task.title}"` : 'Marked task completed';
+    case 'update_task':
+      return result.task?.title ? `Updated "${result.task.title}"` : 'Updated task';
+    case 'create_habit':
+      return result.habit?.name ? `Created "${result.habit.name}" habit` : 'Created habit';
+    case 'create_calendar_event':
+      return result.event?.title ? `Saved "${result.event.title}" to Calendar` : 'Saved reminder to Calendar';
+    case 'update_calendar_event':
+      return result.event?.title ? `Updated "${result.event.title}" on Calendar` : 'Updated calendar reminder';
+    case 'create_countdown':
+      return result.countdown?.event_name
+        ? `Created countdown for "${result.countdown.event_name}"`
+        : 'Created countdown';
+    case 'get_habit_analytics':
+      return result.matched_habit?.name
+        ? `Analyzed "${result.matched_habit.name}" habit logs`
+        : 'Checked habits & 30d logs';
+    default:
+      return 'Completed action';
+  }
+}
 
-  const url = isOpenRouter
-    ? 'https://openrouter.ai/api/v1/chat/completions'
-    : 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+function formatTime24To12hDisplay(rawTime: unknown): string {
+  const str = String(rawTime || '').trim();
+  const match = str.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return str;
+  const h24 = parseInt(match[1], 10);
+  const mins = parseInt(match[2], 10);
+  if (Number.isNaN(h24) || Number.isNaN(mins)) return str;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${ampm}`;
+}
 
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
-    'Content-Type': 'application/json',
-  };
-  if (isOpenRouter) {
-    headers['HTTP-Referer'] = 'https://focalyst.online';
-    headers['X-Title'] = 'Focalyst';
+function buildDirectWriteConfirmation(
+  executed: Array<{ name: string; args: Record<string, any>; result: Record<string, any> }>
+): string {
+  const sections: string[] = [];
+
+  // Combine single and batch created tasks
+  const createdTasks: Array<{ title: string; due_date?: string | null; priority?: string | null }> = [];
+  for (const item of executed) {
+    if (item.name === 'create_task' && item.result?.ok && item.result?.task) {
+      createdTasks.push(item.result.task);
+    } else if (item.name === 'create_tasks' && item.result?.ok && Array.isArray(item.result?.tasks)) {
+      createdTasks.push(...item.result.tasks);
+    }
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(new Error('Tool completion timeout after 20s')), 20000);
+  if (createdTasks.length === 1) {
+    const t = createdTasks[0];
+    const singleItem = executed.find((x) => x.name === 'create_task' && x.result?.ok);
+    const missing = singleItem?.result?.missingOptionalFields;
+    const missingParts: string[] = [];
+    if (missing?.time) missingParts.push('time duration');
+    if (missing?.priority) missingParts.push('priority level');
+    if (missing?.reminder) missingParts.push('reminder');
+    const followUp =
+      missingParts.length > 0
+        ? ` Want to set a ${missingParts.join(', ').replace(/, ([^,]+)$/, ', or $1')} for it?`
+        : '';
+    sections.push(
+      `Added **${t.title}** to your tasks${t.due_date ? ` for **${t.due_date}**` : ''}.${followUp}`
+    );
+  } else if (createdTasks.length > 1) {
+    const lines = createdTasks.map(
+      (t) => `- **${t.title}**${t.due_date ? ` (${t.due_date})` : ''}`
+    );
+    sections.push(`Done. Added **${createdTasks.length} tasks** to your Plan:\n${lines.join('\n')}`);
+  }
 
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: isOpenRouter ? orModel : GEMINI_CHAT_MODEL,
-        messages: conversation,
-        tools,
-        tool_choice: 'auto',
-        stream: false,
-        max_tokens: 2048,
-        temperature: 0.3,
-      }),
-      signal: controller.signal,
-    });
+  for (const item of executed) {
+    const { name, result } = item;
+    if (!result?.ok) continue;
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`${provider} returned status ${res.status}: ${errText.slice(0, 200)}`);
+    if (name === 'complete_task' && result.task) {
+      sections.push(`Done. Marked **${result.task.title}** as completed.`);
+    } else if (name === 'update_task' && result.task) {
+      const details: string[] = [];
+      if (result.task.due_date) details.push(`due **${result.task.due_date}**`);
+      if (result.task.priority) details.push(`priority **${result.task.priority}**`);
+      if (result.task.start_time) {
+        const st = formatTime24To12hDisplay(result.task.start_time);
+        const et = result.task.end_time ? `–${formatTime24To12hDisplay(result.task.end_time)}` : '';
+        details.push(`time **${st}${et}**`);
+      }
+      if (result.task.reminder_time) details.push('reminder **ON**');
+      sections.push(
+        `Updated **${result.task.title}**${details.length > 0 ? ` (${details.join(', ')})` : ''}.`
+      );
+    } else if (name === 'create_habit' && result.habit) {
+      const timeNote = result.habit.reminder_time
+        ? ` with reminders **ON** at **${formatTime24To12hDisplay(result.habit.reminder_time)}**`
+        : '';
+      sections.push(`Done. Added **${result.habit.name}** to your daily habits${timeNote}.`);
+    } else if (name === 'create_calendar_event' && result.event) {
+      const ev = result.event;
+      const timeLabel = ev.all_day
+        ? 'All-day'
+        : `from **${ev.start_time || '08:00 AM'}** to **${ev.end_time || '09:00 AM'}**`;
+      const followUp = result.needsDurationFollowUp
+        ? ' Would you like to adjust the duration or end time, or add a repeat schedule?'
+        : '';
+      sections.push(`Done. Set a reminder for **${ev.title}** on **${ev.day}** ${timeLabel}.${followUp}`);
+    } else if (name === 'update_calendar_event' && result.event) {
+      const ev = result.event;
+      const timeLabel = ev.all_day
+        ? 'All-day'
+        : `from **${ev.start_time || '08:00 AM'}** to **${ev.end_time || '09:00 AM'}**`;
+      sections.push(`Updated **${ev.title}** on **${ev.day}** (${timeLabel}).`);
+    } else if (name === 'create_countdown' && result.countdown) {
+      const cd = result.countdown;
+      sections.push(`Done. Created a countdown for **${cd.event_name}** on **${cd.target_date}**.`);
+    }
+  }
+
+  return sections.join('\n\n') || 'Done. Your workspace has been updated.';
+}
+
+interface StreamRoundOutcome {
+  streamedContent: string;
+  toolCalls: Array<{
+    id: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+  }>;
+  providerUsed: 'openrouter' | 'gemini';
+}
+
+async function streamOneCompletionRound(
+  conversation: ChatMessageParam[],
+  orModel: string,
+  tools: StreamChatWithToolsOptions['tools'],
+  onContentDelta: (text: string) => void,
+  onToolCallDetected: (fnName: string) => void,
+  maxTokens = 1600,
+  temperature = 0.3
+): Promise<StreamRoundOutcome> {
+  const openRouterKey = process.env.OPENROUTER_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
+
+  const candidates: Array<'openrouter' | 'gemini'> = [];
+  if (openRouterKey) candidates.push('openrouter');
+  if (geminiKey) candidates.push('gemini');
+
+  if (candidates.length === 0) {
+    throw new Error('No AI provider API keys configured');
+  }
+
+  let lastErr: Error | null = null;
+
+  for (const provider of candidates) {
+    const isOpenRouter = provider === 'openrouter';
+    const apiKey = isOpenRouter ? openRouterKey! : geminiKey!;
+    const url = isOpenRouter
+      ? 'https://openrouter.ai/api/v1/chat/completions'
+      : 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (isOpenRouter) {
+      headers['HTTP-Referer'] = 'https://focalyst.online';
+      headers['X-Title'] = 'Focalyst';
     }
 
-    return await res.json();
-  } finally {
-    clearTimeout(timeout);
+    const bodyPayload: Record<string, any> = {
+      model: isOpenRouter ? orModel : GEMINI_CHAT_MODEL,
+      messages: conversation,
+      stream: true,
+      max_tokens: maxTokens,
+      temperature,
+    };
+
+    if (isOpenRouter) {
+      bodyPayload.provider = OPENROUTER_FAST_PROVIDER;
+    }
+    if (tools && tools.length > 0) {
+      bodyPayload.tools = tools;
+      bodyPayload.tool_choice = 'auto';
+    }
+
+    const controller = new AbortController();
+    const firstByteTimeout = setTimeout(
+      () => controller.abort(new Error(`${provider} first token timeout after 18s`)),
+      18000
+    );
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        clearTimeout(firstByteTimeout);
+        const errText = await res.text().catch(() => '');
+        throw new Error(`${provider} HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let streamedContent = '';
+      let gotFirstChunk = false;
+
+      const toolCallMap = new Map<
+        number,
+        { id: string; name: string; arguments: string; announced: boolean }
+      >();
+
+      const processLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith(':') || trimmed === 'data: [DONE]') {
+          return;
+        }
+        if (!trimmed.startsWith('data: ')) return;
+        const jsonStr = trimmed.slice(6).trim();
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const delta = parsed.choices?.[0]?.delta;
+          if (!delta) return;
+
+          if (typeof delta.content === 'string' && delta.content.length > 0) {
+            streamedContent += delta.content;
+            onContentDelta(delta.content);
+          }
+
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = typeof tc.index === 'number' ? tc.index : 0;
+              let entry = toolCallMap.get(idx);
+              if (!entry) {
+                entry = {
+                  id: tc.id || `call_${idx}_${Date.now()}`,
+                  name: tc.function?.name || '',
+                  arguments: '',
+                  announced: false,
+                };
+                toolCallMap.set(idx, entry);
+              } else {
+                if (tc.id) entry.id = tc.id;
+                if (tc.function?.name) entry.name += tc.function.name;
+              }
+              if (typeof tc.function?.arguments === 'string') {
+                entry.arguments += tc.function.arguments;
+              }
+              if (entry.name && !entry.announced) {
+                entry.announced = true;
+                onToolCallDetected(entry.name);
+              }
+            }
+          }
+        } catch {
+          // Ignore partial or malformed SSE JSON frame
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (!gotFirstChunk) {
+          gotFirstChunk = true;
+          clearTimeout(firstByteTimeout);
+        }
+        if (done) break;
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            processLine(line);
+          }
+        }
+      }
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+
+      const toolCalls = Array.from(toolCallMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([, tc]) => ({
+          id: tc.id,
+          type: 'function' as const,
+          function: {
+            name: tc.name,
+            arguments: tc.arguments || '{}',
+          },
+        }))
+        .filter((tc) => Boolean(tc.function.name));
+
+      return {
+        streamedContent,
+        toolCalls,
+        providerUsed: provider,
+      };
+    } catch (err: any) {
+      clearTimeout(firstByteTimeout);
+      lastErr = err;
+      console.warn(`[ai:stream] ${provider} failed, trying fallback if available:`, err?.message);
+    }
   }
+
+  throw lastErr || new Error('All AI providers failed');
 }
 
 /**
- * Executes a bounded server-side tool-calling loop (OpenRouter primary, Gemini fallback),
- * then returns a plain-text ReadableStream for the final assistant reply.
+ * True incremental SSE streaming with parallel tool execution and 1-round write optimization.
+ * Emits structured JSON SSE frames:
+ *   data: {"type":"status","text":"..."}
+ *   data: {"type":"step_done","label":"..."}
+ *   data: {"type":"delta","text":"..."}
+ *   data: {"type":"done","mutated":[...]}
+ *   data: {"type":"error","message":"..."}
  */
 export async function streamChatWithTools(
   messages: ChatMessageParam[],
@@ -137,84 +454,161 @@ export async function streamChatWithTools(
   options: StreamChatWithToolsOptions
 ): Promise<StreamChatResult> {
   const orModel = modelType === 'heavy' ? OPENROUTER_CHAT_MODEL_HEAVY : OPENROUTER_CHAT_MODEL_LIGHT;
-  const maxRounds = options.maxToolRounds ?? 3;
+  const maxRounds = options.maxToolRounds ?? 2;
 
-  const baseMessages: ChatMessageParam[] = [];
+  const conversation: ChatMessageParam[] = [];
   if (systemPrompt) {
-    baseMessages.push({ role: 'system', content: systemPrompt });
+    conversation.push({ role: 'system', content: systemPrompt });
   }
-  baseMessages.push(...messages);
+  conversation.push(...messages);
 
-  const providers: Array<'openrouter' | 'gemini'> = [];
-  if (process.env.OPENROUTER_API_KEY) providers.push('openrouter');
-  if (process.env.GEMINI_API_KEY) providers.push('gemini');
+  const primaryProvider: 'openrouter' | 'gemini' = process.env.OPENROUTER_API_KEY
+    ? 'openrouter'
+    : 'gemini';
 
-  let activeConversation = [...baseMessages];
-  let activeProvider: 'openrouter' | 'gemini' | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const mutatedSet = new Set<string>();
+      let totalStreamedText = '';
 
-  for (const provider of providers) {
-    const conversation = [...baseMessages];
-    try {
-      for (let round = 0; round < maxRounds; round++) {
-        const json = await runToolCompletionRound(provider, conversation, options.tools, orModel);
-        const choice = json?.choices?.[0];
-        const msg = choice?.message;
-        const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+      const emit = (event: ChatSSEEvent) => {
+        try {
+          controller.enqueue(encodeSSEEvent(event));
+        } catch {}
+      };
 
-        if (toolCalls.length === 0) {
-          const finalContent = typeof msg?.content === 'string' ? msg.content.trim() : '';
-          if (finalContent) {
-            return { stream: textToStream(finalContent), provider };
-          }
-          break;
+      // Emit any initial events (e.g. preset fast-path status/step_done)
+      if (options.initialEvents && options.initialEvents.length > 0) {
+        for (const ev of options.initialEvents) {
+          emit(ev);
         }
-
-        conversation.push({
-          role: 'assistant',
-          content: msg?.content ?? null,
-          tool_calls: toolCalls,
-        });
-
-        for (const tc of toolCalls) {
-          const fnName = tc?.function?.name || '';
-          let parsedArgs: Record<string, any> = {};
-          try {
-            parsedArgs = tc?.function?.arguments ? JSON.parse(tc.function.arguments) : {};
-          } catch {
-            parsedArgs = {};
-          }
-
-          const toolResult = await options.executeTool(fnName, parsedArgs);
-          conversation.push({
-            role: 'tool',
-            tool_call_id: tc.id || fnName,
-            name: fnName,
-            content: JSON.stringify(toolResult),
-          });
-        }
+      } else {
+        emit({ type: 'status', text: 'Checking your Focalyst workspace' });
       }
 
-      activeConversation = conversation;
-      activeProvider = provider;
-      break;
-    } catch (err: any) {
-      console.error('[ai:chat:tools]', provider, err?.message || 'Tool loop failed, trying fallback');
-    }
-  }
+      try {
+        for (let round = 0; round < maxRounds; round++) {
+          const allowToolsThisRound =
+            round === 0 && options.tools && options.tools.length > 0 && Boolean(options.executeTool);
 
-  // If tool loop completed max rounds without a final text message, stream final answer without tools
-  if (activeProvider) {
-    return streamChat(activeConversation, undefined, modelType);
-  }
+          const outcome = await streamOneCompletionRound(
+            conversation,
+            orModel,
+            allowToolsThisRound ? options.tools : undefined,
+            (textChunk) => {
+              totalStreamedText += textChunk;
+              emit({ type: 'delta', text: textChunk });
+            },
+            (fnName) => {
+              emit({ type: 'status', text: getStatusTextForTool(fnName) });
+            },
+            options.maxTokens ?? 1600,
+            0.25
+          );
 
-  // Fallback to standard streaming chat if all tool-calling providers failed
-  return streamChat(messages, systemPrompt, modelType);
+          // If no tool calls were requested, we're done streaming!
+          if (outcome.toolCalls.length === 0 || !options.executeTool) {
+            break;
+          }
+
+          // Append assistant tool_calls message to conversation
+          conversation.push({
+            role: 'assistant',
+            content: outcome.streamedContent || null,
+            tool_calls: outcome.toolCalls,
+          });
+
+          // Announce more detailed status with parsed count if batch creating tasks
+          for (const tc of outcome.toolCalls) {
+            if (tc.function.name === 'create_tasks') {
+              emit({
+                type: 'status',
+                text: getStatusTextForTool(tc.function.name, tc.function.arguments),
+              });
+            }
+          }
+
+          // Execute all tool calls in parallel via Promise.all
+          const executedResults = await Promise.all(
+            outcome.toolCalls.map(async (tc) => {
+              const fnName = tc.function.name;
+              let parsedArgs: Record<string, any> = {};
+              try {
+                parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+              } catch {
+                parsedArgs = {};
+              }
+              const result = await options.executeTool!(fnName, parsedArgs);
+              return { tc, fnName, parsedArgs, result };
+            })
+          );
+
+          for (const { tc, fnName, result } of executedResults) {
+            if (result?.ok) {
+              const domain = getMutatedDomainForTool(fnName);
+              if (domain) mutatedSet.add(domain);
+            }
+            emit({
+              type: 'step_done',
+              label: getStepDoneLabelForTool(fnName, result),
+            });
+            conversation.push({
+              role: 'tool',
+              tool_call_id: tc.id || fnName,
+              name: fnName,
+              content: JSON.stringify(result),
+            });
+          }
+
+          // Optimization: Skip the 2nd LLM round-trip if ALL tool calls were pure write mutations AND succeeded!
+          const allPureMutationsSucceeded =
+            executedResults.length > 0 &&
+            executedResults.every(
+              ({ fnName, result }) => PURE_MUTATION_TOOLS.has(fnName) && result?.ok === true
+            );
+
+          if (allPureMutationsSucceeded) {
+            if (!totalStreamedText.trim()) {
+              const confirmation = buildDirectWriteConfirmation(
+                executedResults.map((x) => ({
+                  name: x.fnName,
+                  args: x.parsedArgs,
+                  result: x.result,
+                }))
+              );
+              totalStreamedText += confirmation;
+              emit({ type: 'delta', text: confirmation });
+            }
+            break;
+          }
+
+          // Otherwise (read tool like get_habit_analytics or a tool error), continue to Round 2
+          emit({ type: 'status', text: 'Synthesizing your answer' });
+        }
+
+        if (!totalStreamedText.trim()) {
+          const fallback = "I couldn't generate a response for that just now. Please try again.";
+          emit({ type: 'delta', text: fallback });
+        }
+
+        emit({ type: 'done', mutated: Array.from(mutatedSet) });
+        controller.close();
+      } catch (err: any) {
+        console.error('[ai:streamChatWithTools]', err?.message || err);
+        emit({
+          type: 'error',
+          message: 'Focalyst AI is busy right now. Please try again in a moment.',
+        });
+        controller.close();
+      }
+    },
+  });
+
+  return { stream, provider: primaryProvider };
 }
 
 /**
- * Streams chat completions: OpenRouter first, then Gemini fallback.
- * Uses a 20-second wait-for-first-token timeout before falling back.
- * Max tokens: 1024.
+ * Streams chat completions (plain text) for legacy routes: OpenRouter first, then Gemini fallback.
  */
 export async function streamChat(
   messages: ChatMessageParam[],
@@ -223,7 +617,6 @@ export async function streamChat(
 ): Promise<StreamChatResult> {
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
-  console.info('[ai:chat] providers', 'openrouter=' + (openRouterKey ? 'yes' : 'NO KEY'), 'gemini=' + (geminiKey ? 'yes' : 'NO KEY'), 'model=' + (modelType === 'heavy' ? OPENROUTER_CHAT_MODEL_HEAVY : OPENROUTER_CHAT_MODEL_LIGHT));
 
   const fullMessages: ChatMessageParam[] = [];
   if (systemPrompt) {
@@ -233,7 +626,6 @@ export async function streamChat(
 
   const orModel = modelType === 'heavy' ? OPENROUTER_CHAT_MODEL_HEAVY : OPENROUTER_CHAT_MODEL_LIGHT;
 
-  // 1. Try OpenRouter with 20s first-token timeout
   if (openRouterKey) {
     try {
       const controller = new AbortController();
@@ -252,34 +644,24 @@ export async function streamChat(
         body: JSON.stringify({
           model: orModel,
           messages: fullMessages,
+          provider: OPENROUTER_FAST_PROVIDER,
           stream: true,
-          max_tokens: 4096,
-          temperature: 0.7,
+          max_tokens: 2048,
+          temperature: 0.4,
         }),
         signal: controller.signal,
       });
 
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
         clearTimeout(firstTokenTimeout);
-        const errText = await res.text().catch(() => '');
-        console.error('[ai:chat]', 'openrouter', res.status, errText.slice(0, 300));
         throw new Error(`OpenRouter returned status ${res.status}`);
-      }
-
-      if (!res.body) {
-        clearTimeout(firstTokenTimeout);
-        throw new Error('OpenRouter response body is null');
       }
 
       const reader = res.body.getReader();
       const encoder = new TextEncoder();
       const decoder = new TextDecoder();
-
-      let hasReceivedFirstToken = false;
       let buffer = '';
-      let finishReason: string | null = null;
 
-      // Read first chunk to ensure first token arrived before the 20s timeout
       const firstRead = await reader.read();
       clearTimeout(firstTokenTimeout);
 
@@ -287,8 +669,6 @@ export async function streamChat(
         throw new Error('OpenRouter stream ended immediately without tokens');
       }
 
-      hasReceivedFirstToken = true;
-
       const stream = new ReadableStream<Uint8Array>({
         async start(streamController) {
           function processChunk(chunkText: string) {
@@ -298,172 +678,10 @@ export async function streamChat(
 
             for (const line of lines) {
               const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith(':')) {
-                // Skip SSE comments like ": OPENROUTER PROCESSING"
-                continue;
-              }
-              if (trimmed === 'data: [DONE]') {
-                continue;
-              }
+              if (!trimmed || trimmed.startsWith(':') || trimmed === 'data: [DONE]') continue;
               if (trimmed.startsWith('data: ')) {
-                const jsonStr = trimmed.slice(6).trim();
                 try {
-                  const parsed = JSON.parse(jsonStr);
-                  const fr = parsed.choices?.[0]?.finish_reason;
-                  if (fr) finishReason = fr;
-                  const content = parsed.choices?.[0]?.delta?.content;
-                  if (typeof content === 'string' && content.length > 0) {
-                    streamController.enqueue(encoder.encode(content));
-                  }
-                } catch {
-                  // Incomplete or non-JSON chunk
-                }
-              }
-            }
-          }
-
-          if (firstRead.value) {
-            processChunk(decoder.decode(firstRead.value, { stream: true }));
-          }
-
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                processChunk(decoder.decode(value, { stream: true }));
-              }
-            }
-            if (buffer.length > 0) {
-              processChunk('\n');
-            }
-            console.info('[ai] finish', 'openrouter', finishReason ?? 'unknown');
-            streamController.close();
-          } catch (streamErr) {
-            console.error('[ai:chat]', 'openrouter', 500, 'Stream read error');
-            streamController.error(streamErr);
-          }
-        },
-      });
-
-      return { stream, provider: 'openrouter' };
-    } catch (orErr: any) {
-      console.error('[ai:chat]', 'openrouter', 500, orErr?.message || 'OpenRouter fallback triggered');
-    }
-  }
-
-  // 2. Fallback to Gemini with 20s first-token timeout
-  if (geminiKey) {
-    try {
-      const controller = new AbortController();
-      const firstTokenTimeout = setTimeout(() => {
-        controller.abort(new Error('First token timeout after 20s'));
-      }, 20000);
-
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${geminiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: GEMINI_CHAT_MODEL,
-          messages: fullMessages,
-          stream: true,
-          max_tokens: 4096,
-          reasoning_effort: 'low',
-          temperature: 0.7,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!res.ok) {
-        clearTimeout(firstTokenTimeout);
-        const errText = await res.text().catch(() => '');
-        console.error('[ai:chat]', 'gemini', res.status, errText.slice(0, 300));
-        if (res.status === 400 && errText.toLowerCase().includes('reasoning')) {
-          // Retry once without reasoning_effort if this Gemini model does not accept it
-          const retry = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${geminiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: GEMINI_CHAT_MODEL, messages: fullMessages, stream: true, max_tokens: 4096, temperature: 0.7 }),
-            signal: controller.signal,
-          });
-          if (retry.ok && retry.body) {
-            clearTimeout(firstTokenTimeout);
-            const passthrough = retry.body.getReader();
-            const enc = new TextEncoder();
-            const dec = new TextDecoder();
-            let buf = '';
-            const s = new ReadableStream<Uint8Array>({
-              async start(c) {
-                try {
-                  while (true) {
-                    const { done, value } = await passthrough.read();
-                    if (done) break;
-                    buf += dec.decode(value, { stream: true });
-                    const lines = buf.split('\n');
-                    buf = lines.pop() || '';
-                    for (const line of lines) {
-                      const t = line.trim();
-                      if (!t.startsWith('data: ') || t === 'data: [DONE]') continue;
-                      try {
-                        const p = JSON.parse(t.slice(6));
-                        const content = p.choices?.[0]?.delta?.content;
-                        if (typeof content === 'string' && content) c.enqueue(enc.encode(content));
-                      } catch {}
-                    }
-                  }
-                  c.close();
-                } catch (e) { c.error(e); }
-              },
-            });
-            return { stream: s, provider: 'gemini' };
-          }
-        }
-        throw new Error(`Gemini returned status ${res.status}`);
-      }
-
-      if (!res.body) {
-        clearTimeout(firstTokenTimeout);
-        throw new Error('Gemini response body is null');
-      }
-
-      const reader = res.body.getReader();
-      const encoder = new TextEncoder();
-      const decoder = new TextDecoder();
-
-      const firstRead = await reader.read();
-      clearTimeout(firstTokenTimeout);
-
-      if (firstRead.done) {
-        throw new Error('Gemini stream ended immediately without tokens');
-      }
-
-      let buffer = '';
-      let finishReason: string | null = null;
-
-      const stream = new ReadableStream<Uint8Array>({
-        async start(streamController) {
-          function processChunk(chunkText: string) {
-            buffer += chunkText;
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith(':')) {
-                continue;
-              }
-              if (trimmed === 'data: [DONE]') {
-                continue;
-              }
-              if (trimmed.startsWith('data: ')) {
-                const jsonStr = trimmed.slice(6).trim();
-                try {
-                  const parsed = JSON.parse(jsonStr);
-                  const fr = parsed.candidates?.[0]?.finishReason || parsed.choices?.[0]?.finish_reason;
-                  if (fr) finishReason = fr;
+                  const parsed = JSON.parse(trimmed.slice(6).trim());
                   const content = parsed.choices?.[0]?.delta?.content;
                   if (typeof content === 'string' && content.length > 0) {
                     streamController.enqueue(encoder.encode(content));
@@ -481,34 +699,75 @@ export async function streamChat(
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
-              if (value) {
-                processChunk(decoder.decode(value, { stream: true }));
-              }
+              if (value) processChunk(decoder.decode(value, { stream: true }));
             }
-            if (buffer.length > 0) {
-              processChunk('\n');
-            }
-            console.info('[ai] finish', 'gemini', finishReason ?? 'unknown');
+            if (buffer.length > 0) processChunk('\n');
             streamController.close();
           } catch (streamErr) {
-            console.error('[ai:chat]', 'gemini', 500, 'Gemini stream read error');
             streamController.error(streamErr);
           }
         },
       });
 
+      return { stream, provider: 'openrouter' };
+    } catch (orErr: any) {
+      console.error('[ai:chat]', 'openrouter', 500, orErr?.message || 'OpenRouter fallback triggered');
+    }
+  }
+
+  if (geminiKey) {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${geminiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: GEMINI_CHAT_MODEL,
+        messages: fullMessages,
+        stream: true,
+        max_tokens: 2048,
+        temperature: 0.4,
+      }),
+    });
+
+    if (res.ok && res.body) {
+      const reader = res.body.getReader();
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const stream = new ReadableStream<Uint8Array>({
+        async start(c) {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const t = line.trim();
+                if (!t.startsWith('data: ') || t === 'data: [DONE]') continue;
+                try {
+                  const p = JSON.parse(t.slice(6));
+                  const content = p.choices?.[0]?.delta?.content;
+                  if (typeof content === 'string' && content) c.enqueue(encoder.encode(content));
+                } catch {}
+              }
+            }
+            c.close();
+          } catch (e) {
+            c.error(e);
+          }
+        },
+      });
       return { stream, provider: 'gemini' };
-    } catch (geminiErr: any) {
-      console.error('[ai:chat]', 'gemini', 500, geminiErr?.message || 'Gemini chat error');
     }
   }
 
   throw new Error('All AI providers failed to respond');
 }
 
-/**
- * Strips markdown code fences and extracts the outermost JSON object substring before parsing.
- */
 function parseJSONContent<T>(raw: string): T {
   let cleaned = raw.trim();
   const fenceMatch = cleaned.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
@@ -527,9 +786,6 @@ function parseJSONContent<T>(raw: string): T {
   return JSON.parse(cleaned) as T;
 }
 
-/**
- * Non-streaming completeJSON helper with 45-second timeout and fallback from OpenRouter to Gemini.
- */
 export async function completeJSON<T = any>(
   systemPrompt: string,
   userPrompt: string,
@@ -549,7 +805,6 @@ export async function completeJSON<T = any>(
     { role: 'user', content: userPrompt },
   ];
 
-  // 1. Try OpenRouter (Llama 3.3 70B)
   if (openRouterKey) {
     try {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -563,6 +818,7 @@ export async function completeJSON<T = any>(
         body: JSON.stringify({
           model: OPENROUTER_CHAT_MODEL_HEAVY,
           messages,
+          provider: OPENROUTER_FAST_PROVIDER,
           response_format: { type: 'json_object' },
           temperature,
         }),
@@ -579,20 +835,15 @@ export async function completeJSON<T = any>(
         errors.push('openrouter: empty message content');
       } else {
         const errText = await res.text().catch(() => '');
-        const msg = `openrouter HTTP ${res.status}: ${errText.slice(0, 200)}`;
-        console.error('[ai:completeJSON]', msg);
-        errors.push(msg);
+        errors.push(`openrouter HTTP ${res.status}: ${errText.slice(0, 200)}`);
       }
     } catch (orErr: any) {
-      const msg = `openrouter error: ${orErr?.message || 'OpenRouter completeJSON error'}`;
-      console.error('[ai:completeJSON]', msg);
-      errors.push(msg);
+      errors.push(`openrouter error: ${orErr?.message || 'OpenRouter completeJSON error'}`);
     }
   } else {
     errors.push('openrouter: OPENROUTER_API_KEY not set');
   }
 
-  // 2. Fallback to Gemini
   if (geminiKey) {
     try {
       const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
@@ -620,14 +871,10 @@ export async function completeJSON<T = any>(
         errors.push('gemini: empty message content');
       } else {
         const errText = await res.text().catch(() => '');
-        const msg = `gemini HTTP ${res.status}: ${errText.slice(0, 200)}`;
-        console.error('[ai:completeJSON]', msg);
-        errors.push(msg);
+        errors.push(`gemini HTTP ${res.status}: ${errText.slice(0, 200)}`);
       }
     } catch (geminiErr: any) {
-      const msg = `gemini error: ${geminiErr?.message || 'Gemini completeJSON error'}`;
-      console.error('[ai:completeJSON]', msg);
-      errors.push(msg);
+      errors.push(`gemini error: ${geminiErr?.message || 'Gemini completeJSON error'}`);
     }
   } else {
     errors.push('gemini: GEMINI_API_KEY not set');
@@ -636,9 +883,6 @@ export async function completeJSON<T = any>(
   throw new Error(`Failed to generate structured JSON (${errors.join(' | ')})`);
 }
 
-/**
- * Transcribes audio: OpenRouter STT -> Gemini audio fallback.
- */
 export async function transcribeAudio(
   buffer: Buffer,
   filename: string,
@@ -648,7 +892,6 @@ export async function transcribeAudio(
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
 
-  // 1. Try Azure AI Speech Fast Transcription
   if (azureSpeechKey) {
     try {
       const azureText = await transcribeWithAzureSpeech(buffer, filename, mimeType);
@@ -662,7 +905,6 @@ export async function transcribeAudio(
   const extMatch = filename.toLowerCase().match(/\.(m4a|mp4|wav|mp3|webm|ogg|flac|aac)$/);
   const audioFormat = extMatch ? extMatch[1] : (mimeType.includes('webm') ? 'webm' : (mimeType.includes('mp4') ? 'm4a' : 'wav'));
 
-  // 1. Try OpenRouter Whisper STT with multipart FormData (hardcoded allowlist model)
   if (openRouterKey) {
     const whisperModels = [OPENROUTER_TRANSCRIBE_MODEL];
     for (const modelId of whisperModels) {
@@ -687,9 +929,6 @@ export async function transcribeAudio(
           const data = await res.json();
           const text = cleanWhisperTranscript(data?.text || '');
           if (text) return { text, provider: 'openrouter' };
-        } else {
-          const errText = await res.text().catch(() => '');
-          console.error('[ai:transcribe]', 'openrouter', res.status, errText.slice(0, 100));
         }
       } catch (orErr: any) {
         console.error('[ai:transcribe]', 'openrouter', 500, orErr?.message || 'OpenRouter transcribe error');
@@ -697,7 +936,6 @@ export async function transcribeAudio(
     }
   }
 
-  // 3. Fallback to Gemini Multimodal Audio
   if (geminiKey) {
     const geminiModels = ['gemini-2.5-flash', 'gemini-3.8-flash'];
     for (const geminiModel of geminiModels) {
@@ -737,9 +975,6 @@ export async function transcribeAudio(
             ? parts.filter((p: any) => !p?.thought && typeof p?.text === 'string').map((p: any) => p.text).join('').trim()
             : data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
           return { text: cleanWhisperTranscript(text), provider: 'gemini' };
-        } else {
-          const errText = await res.text().catch(() => '');
-          console.error('[ai:transcribe]', 'gemini', res.status, errText.slice(0, 100));
         }
       } catch (geminiErr: any) {
         console.error('[ai:transcribe]', 'gemini', 500, geminiErr?.message || 'Gemini audio transcribe error');

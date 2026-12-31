@@ -9,6 +9,7 @@ import { localDateStr, parseYMDToLocalNoon, addDaysYMD } from '@/lib/utils/date'
 import { createClient } from '@/lib/supabase'
 import { awardXP } from '@/lib/xp/award'
 import { calculateHabitStreak } from '@/lib/habits/streak'
+import { syncStreakBadges } from '@/lib/badges/milestones'
 
 interface HabitRowProps {
     habit: HabitItem
@@ -56,7 +57,7 @@ export default function HabitRow({ habit, onToggle, onEdit, onDelete, onRename }
             : localCompletedDates.filter(d => d !== todayYMD)
         setLocalCompletedDates(nextDates)
 
-        const { currentStreak: nextStreak } = calculateHabitStreak(
+        const { currentStreak: nextStreak, bestStreak } = calculateHabitStreak(
             { frequency: habit.all_days ? 'daily' : 'custom', custom_days: habit.repeat_days },
             nextDates,
             todayYMD
@@ -84,11 +85,13 @@ export default function HabitRow({ habit, onToggle, onEdit, onDelete, onRename }
                             completed_date: todayYMD,
                         }, { onConflict: 'habit_id,completed_date' })
 
+                    const nextLongest = Math.max(habit.longest_streak || 0, nextStreak, bestStreak)
                     await supabase
                         .from('habits')
-                        .update({ current_streak: nextStreak })
+                        .update({ current_streak: nextStreak, longest_streak: nextLongest })
                         .eq('id', habit.id)
 
+                    syncStreakBadges(nextLongest, user.id)
                     awardXP(5, 'Habit Logged')
                 } else {
                     await supabase

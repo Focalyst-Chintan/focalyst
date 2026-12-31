@@ -33,6 +33,21 @@ export default function NotesPage() {
     const [searchInput, setSearchInput] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
     const [activeFilter, setActiveFilter] = useState<FilterType>('All')
+    const [notesView, setNotesView] = useState<'list' | 'grid'>('list')
+
+    useEffect(() => {
+        let frame = 0
+        try {
+            const savedView = window.localStorage.getItem('focalyst_notes_view_mode')
+            if (savedView === 'list' || savedView === 'grid') frame = window.requestAnimationFrame(() => setNotesView(savedView))
+        } catch { /* Storage may be unavailable in private browsing. */ }
+        return () => { if (frame) window.cancelAnimationFrame(frame) }
+    }, [])
+
+    const changeNotesView = (view: 'list' | 'grid') => {
+        setNotesView(view)
+        try { window.localStorage.setItem('focalyst_notes_view_mode', view) } catch { /* Keep the in-memory preference. */ }
+    }
 
     const debouncedSearch = useDebouncedCallback((val: string) => {
         setSearchQuery(val)
@@ -147,8 +162,9 @@ export default function NotesPage() {
                 </label>
             </div>
 
-            {/* Filter Chips - horizontally scrollable without scrollbar */}
-            <div className="flex overflow-x-auto px-5 pt-3 pb-4 gap-2 fx-no-scrollbar" role="group" aria-label="Filter notes">
+            {/* Filters and view toggle */}
+            <div className="notes-filter-row" role="group" aria-label="Filter notes">
+                <div className="notes-filter-capsules fx-no-scrollbar">
                 {FILTERS.map(filter => {
                     const filterLabels: Record<string, string> = {
                         'All': t('notes.all'),
@@ -162,12 +178,26 @@ export default function NotesPage() {
                             key={filter}
                             onClick={() => setActiveFilter(filter)}
                             aria-pressed={activeFilter === filter}
-                            className="m-pill m-press shrink-0"
+                            className="m-pill m-press notes-filter-pill"
                         >
                             {filterLabels[filter] || filter}
                         </button>
                     )
                 })}
+                </div>
+                <button
+                    type="button"
+                    onClick={() => changeNotesView(notesView === 'list' ? 'grid' : 'list')}
+                    className="m-press notes-view-toggle"
+                    aria-label={notesView === 'list' ? 'Switch to folder card view' : 'Switch to list view'}
+                    title={notesView === 'list' ? 'Folder card view' : 'List view'}
+                >
+                    {notesView === 'list' ? (
+                        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5"/><rect x="11" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5"/><rect x="2" y="11" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5"/><rect x="11" y="11" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.5"/></svg>
+                    ) : (
+                        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+                    )}
+                </button>
             </div>
 
             {/* Action Row */}
@@ -221,6 +251,7 @@ export default function NotesPage() {
                     userId={userId}
                     searchQuery={searchQuery}
                     activeFilter={activeFilter}
+                    viewMode={notesView}
                     onNotesCountParsed={setNotesCount}
                 />
             </div>

@@ -1,5 +1,5 @@
 #!/usr/bin/env ruby
-# Adds Focalyst's three Screen Time app extensions to ios/Focalyst.xcodeproj.
+# Adds Focalyst's four Screen Time app extensions to ios/Focalyst.xcodeproj.
 #
 # `npx expo prebuild` regenerates ios/, so the extension sources live in ../targets and this
 # script is safe to re-run after every prebuild:  ruby scripts/add-ios-extensions.rb
@@ -14,9 +14,17 @@ DEPLOYMENT_TARGET = '16.0'
 SHARED_SOURCES = %w[SharedStorage.swift ShieldEngine.swift].freeze
 
 EXTENSIONS = [
-  { name: 'FocalystShieldConfiguration', suffix: 'ShieldConfiguration', source: 'ShieldConfigurationExtension.swift' },
-  { name: 'FocalystShieldAction', suffix: 'ShieldAction', source: 'ShieldActionExtension.swift' },
-  { name: 'FocalystDeviceActivityMonitor', suffix: 'DeviceActivityMonitor', source: 'DeviceActivityMonitorExtension.swift' },
+  { name: 'FocalystShieldConfiguration', suffix: 'ShieldConfiguration', source: 'ShieldConfigurationExtension.swift', shared: true },
+  { name: 'FocalystShieldAction', suffix: 'ShieldAction', source: 'ShieldActionExtension.swift', shared: true },
+  { name: 'FocalystDeviceActivityMonitor', suffix: 'DeviceActivityMonitor', source: 'DeviceActivityMonitorExtension.swift', shared: true },
+  {
+    name: 'FocalystDeviceActivityReport',
+    suffix: 'DeviceActivityReport',
+    source: 'FocalystDeviceActivityReport.swift',
+    shared: false,
+    extensionkit: true,
+    frameworks: %w[DeviceActivity ExtensionKit FamilyControls SwiftUI],
+  },
 ].freeze
 
 project = Xcodeproj::Project.open(PROJECT_PATH)
@@ -38,6 +46,16 @@ end
 # '1' would skip copying the .appex files in Debug device builds, leaving iOS's default shield.
 embed.run_only_for_deployment_postprocessing = '0'
 
+# ExtensionKit extensions (EXAppExtensionAttributes) must embed into $(EXTENSIONS_FOLDER_PATH)
+# (Focalyst.app/Extensions/) rather than PlugIns/ so iOS installd validates them as ExtensionKit bundles.
+embed_exkit = main.copy_files_build_phases.find { |p| p.dst_subfolder_spec == '16' && p.dst_path == '$(EXTENSIONS_FOLDER_PATH)' }
+unless embed_exkit
+  embed_exkit = main.new_copy_files_build_phase('Embed ExtensionKit Extensions')
+  embed_exkit.dst_subfolder_spec = '16'
+  embed_exkit.dst_path = '$(EXTENSIONS_FOLDER_PATH)'
+end
+embed_exkit.run_only_for_deployment_postprocessing = '0'
+
 # Shared native code compiled into every extension (the pod compiles its own copy for the app).
 shared_group = project.main_group['FocalystShared'] || project.main_group.new_group('FocalystShared', '../modules/screen-time-blocker/ios')
 shared_refs = SHARED_SOURCES.map { |f| shared_group.files.find { |r| r.path == f } || shared_group.new_file(f) }
@@ -48,7 +66,9 @@ EXTENSIONS.each do |ext|
   # Re-running replaces the target cleanly.
   if (old = project.targets.find { |t| t.name == name })
     embed.files.select { |bf| bf.file_ref == old.product_reference }.each(&:remove_from_project)
+    embed_exkit.files.select { |bf| bf.file_ref == old.product_reference }.each(&:remove_from_project)
     main.dependencies.select { |d| d.target == old }.each(&:remove_from_project)
+    project.root_object.attributes['TargetAttributes']&.delete(old.uuid)
     old.product_reference&.remove_from_project
     old.remove_from_project
   end
@@ -60,7 +80,17 @@ EXTENSIONS.each do |ext|
   group.new_file("#{name}.entitlements")
 
   target = project.new_target(:app_extension, name, :ios, DEPLOYMENT_TARGET, nil, :swift)
-  target.add_file_references([source_ref, *shared_refs])
+  if ext[:extensionkit]
+    target.product_type = 'com.apple.product-type.extensionkit-extension'
+    target.product_reference.explicit_file_type = 'wrapper.extensionkit-extension'
+  end
+  sources = ext[:shared] == false ? [source_ref] : [source_ref, *shared_refs]
+  target.add_file_references(sources)
+  target.add_system_framework(ext[:frameworks]) if ext[:frameworks]
+  (project.root_object.attributes['TargetAttributes'] ||= {})[target.uuid] = {
+    'DevelopmentTeam' => team,
+    'ProvisioningStyle' => 'Automatic',
+  }
 
   target.build_configurations.each do |config|
     s = config.build_settings
@@ -86,7 +116,8 @@ EXTENSIONS.each do |ext|
     s['SWIFT_OPTIMIZATION_LEVEL'] = config.name == 'Release' ? '-O' : '-Onone'
   end
 
-  embed.add_file_reference(target.product_reference, true).settings = { 'ATTRIBUTES' => %w[RemoveHeadersOnCopy CodeSignOnCopy] }
+  phase = ext[:extensionkit] ? embed_exkit : embed
+  phase.add_file_reference(target.product_reference, true).settings = { 'ATTRIBUTES' => %w[RemoveHeadersOnCopy CodeSignOnCopy] }
   main.add_dependency(target)
   puts "Added #{name} (#{MAIN_BUNDLE_ID}.#{ext[:suffix]}), team #{team}"
 end

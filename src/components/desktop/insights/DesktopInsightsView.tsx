@@ -21,6 +21,7 @@ import { getPeriod, PeriodKind } from '@/lib/utils/period';
 import { useFocusStats } from '@/hooks/useFocusStats';
 import { onDataChanged } from '@/lib/events';
 import { getLevelFromXp, LEVELS } from '@/lib/xp/levels';
+import { syncLevelBadges } from '@/lib/badges/milestones';
 import { minuteTicks, fmtMin } from '@/lib/utils/chart';
 import dynamic from 'next/dynamic';
 import { DesktopWeeklyReport, type WeeklyReportView as DesktopWeeklyReportData } from './DesktopWeeklyReport';
@@ -48,6 +49,7 @@ import {
   Lock,
   Check,
   X,
+  Award,
 } from 'lucide-react';
 
 function MicroBars({ values, todayIndex }: { values: number[]; todayIndex?: number }) {
@@ -96,6 +98,8 @@ export default function DesktopInsightsView() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [isLevelsModalOpen, setIsLevelsModalOpen] = useState(false);
   const [showLevelUpModal, setShowLevelUpModal] = useState(false);
+  const [xpLoaded, setXpLoaded] = useState(false);
+  const [liveAwardedLevel, setLiveAwardedLevel] = useState<number | null>(null);
 
   // Auto-scroll ref for roadmap modal
   const currentLevelRowRef = useRef<HTMLDivElement>(null);
@@ -135,6 +139,7 @@ export default function DesktopInsightsView() {
 
       if (profile) {
         setTotalXP(profile.total_xp || 0);
+        setXpLoaded(true);
         setUserPlan(profile.plan || 'free');
         if (profile.timezone) {
           setUserTimezone(profile.timezone);
@@ -164,6 +169,72 @@ export default function DesktopInsightsView() {
 
   // Exact mobile XP level calculation
   const levelInfo = useMemo(() => getLevelFromXp(totalXP), [totalXP]);
+
+  // Support ?previewLevelUp=<1-15> query param for instant preview
+  const previewLevelUpParam = searchParams.get('previewLevelUp');
+  useEffect(() => {
+    if (!previewLevelUpParam) return;
+    const parsed = Math.max(1, Math.min(15, parseInt(previewLevelUpParam, 10) || 5));
+    const timer = setTimeout(() => {
+      setLiveAwardedLevel(parsed);
+      setShowLevelUpModal(true);
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [previewLevelUpParam]);
+
+  // Detect level-up on load / XP changes and persist level badges
+  useEffect(() => {
+    if (!xpLoaded) return;
+    const currentLevel = levelInfo.level;
+    syncLevelBadges(currentLevel, user?.id);
+
+    try {
+      const stored = localStorage.getItem('focalyst_last_known_xp_level');
+      const lastKnownLevel = stored ? parseInt(stored, 10) : 0;
+
+      if (lastKnownLevel > 0 && currentLevel > lastKnownLevel) {
+        const timer = setTimeout(() => {
+          setLiveAwardedLevel(null);
+          setShowLevelUpModal(true);
+        }, 0);
+        localStorage.setItem('focalyst_last_known_xp_level', String(currentLevel));
+        return () => clearTimeout(timer);
+      }
+
+      localStorage.setItem('focalyst_last_known_xp_level', String(currentLevel));
+    } catch {
+      // localStorage not available
+    }
+  }, [xpLoaded, levelInfo.level, user?.id]);
+
+  // Listen to live XP awards so leveling up immediately registers the badge & opens LevelUpModal
+  useEffect(() => {
+    const handleXpAwarded = (e: Event) => {
+      const detail = (e as CustomEvent<{ totalXp?: number; level?: number }>).detail;
+      const awardedLevel = Number(detail?.level || 0);
+      if (typeof detail?.totalXp === 'number') {
+        setTotalXP(detail.totalXp);
+      }
+      if (!awardedLevel) return;
+
+      syncLevelBadges(awardedLevel, user?.id);
+
+      try {
+        const stored = localStorage.getItem('focalyst_last_known_xp_level');
+        const lastKnownLevel = stored ? parseInt(stored, 10) : 0;
+        if (lastKnownLevel > 0 && awardedLevel > lastKnownLevel) {
+          setLiveAwardedLevel(awardedLevel);
+          setShowLevelUpModal(true);
+        }
+        localStorage.setItem('focalyst_last_known_xp_level', String(awardedLevel));
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    window.addEventListener('fx:xp-awarded', handleXpAwarded);
+    return () => window.removeEventListener('fx:xp-awarded', handleXpAwarded);
+  }, [user?.id]);
 
   // Next 3 levels preview for Level Card
   const nextThreeLevels = useMemo(() => {
@@ -1243,7 +1314,30 @@ export default function DesktopInsightsView() {
           </div>
 
           {/* Footer */}
-          <div className="relative z-10 mt-6 pt-4 border-t border-snow/15 flex justify-end">
+          <div className="relative z-10 mt-6 pt-4 border-t border-snow/15 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Button
+                variant="onDark"
+                size="sm"
+                onClick={() => router.push('/badges')}
+              >
+                <Award size={14} className="mr-1.5" />
+                View All Badges
+              </Button>
+              {process.env.NODE_ENV === 'development' && (
+                <Button
+                  variant="onDark"
+                  size="sm"
+                  onClick={() => {
+                    setLiveAwardedLevel(Math.min(15, levelInfo.level + 1));
+                    setShowLevelUpModal(true);
+                  }}
+                >
+                  <Sparkles size={14} className="mr-1.5" />
+                  Preview Level-Up
+                </Button>
+              )}
+            </div>
             <Button
               variant="onDark"
               size="sm"
@@ -1658,6 +1752,19 @@ export default function DesktopInsightsView() {
             })}
           </div>
         </div>
+        <div className="mt-4 pt-4 border-t border-line flex items-center justify-end gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setIsLevelsModalOpen(false);
+              router.push('/badges');
+            }}
+          >
+            <Award size={14} className="mr-1.5" />
+            View All Badges
+          </Button>
+        </div>
       </Modal>
 
       {/* Full Weekly Report Modal (>= 1024px) */}
@@ -1778,16 +1885,23 @@ export default function DesktopInsightsView() {
       )}
 
       {/* Level-up celebration modal */}
-      {showLevelUpModal && (
-        <LevelUpModal
-          level={{
-            level: levelInfo.level,
-            title: levelInfo.title,
-            xp: levelInfo.floorXp,
-          }}
-          onClose={() => setShowLevelUpModal(false)}
-        />
-      )}
+      {showLevelUpModal && (() => {
+        const targetLevelNum = liveAwardedLevel || levelInfo.level;
+        const targetBenchmark = LEVELS.find((l) => l.level === targetLevelNum) || {
+          level: levelInfo.level,
+          title: levelInfo.title,
+          xp: levelInfo.floorXp,
+        };
+        return (
+          <LevelUpModal
+            level={targetBenchmark}
+            onClose={() => {
+              setShowLevelUpModal(false);
+              setLiveAwardedLevel(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Focalyst",
     "slug": "Focalyst",
-    "version": "1.1.12",
+    "version": "1.1.13",
     "orientation": "default",
     "icon": "./assets/images/app-icon.png",
     "scheme": "online.focalyst",
@@ -17,7 +17,7 @@
       },
       "supportsTablet": true,
       "requireFullScreen": false,
-      "buildNumber": "68",
+      "buildNumber": "69",
       "usesAppleSignIn": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Focalyst needs access to your microphone to record voice notes and dictate in AI chat.",
@@ -46,8 +46,8 @@
     },
     "android": {
       "package": "online.focalyst",
-      "versionCode": 52,
-      "version": "1.1.12",
+      "versionCode": 53,
+      "version": "1.1.13",
       "allowBackup": false,
       "intentFilters": [
         {
@@ -321,6 +321,16 @@
                 {
                   "targetName": "FocalystDeviceActivityMonitor",
                   "bundleIdentifier": "online.focalyst.DeviceActivityMonitor",
+                  "entitlements": {
+                    "com.apple.developer.family-controls": true,
+                    "com.apple.security.application-groups": [
+                      "group.online.focalyst"
+                    ]
+                  }
+                },
+                {
+                  "targetName": "FocalystDeviceActivityReport",
+                  "bundleIdentifier": "online.focalyst.DeviceActivityReport",
                   "entitlements": {
                     "com.apple.developer.family-controls": true,
                     "com.apple.security.application-groups": [

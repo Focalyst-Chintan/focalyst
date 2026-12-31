@@ -91,8 +91,13 @@ export default function FocusActivityCard({
   const currentData = chartView === 'weekly' ? weeklyData : monthlyData;
   const isMonth = chartView === 'monthly';
 
-  // Highlighted bar (strictly the tapped bar; null when nothing is selected)
-  const activeIndex = selectedBarIndex;
+  // Today's bar index in the active dataset (null if not present)
+  const rawTodayIndex = currentData.findIndex((d) => d.isToday);
+  const todayIndex: number | null = rawTodayIndex >= 0 ? rawTodayIndex : null;
+
+  // Strictly ONE highlighted bar: tapped bar if selected, otherwise today's bar
+  const highlightedIndex = selectedBarIndex !== null ? selectedBarIndex : todayIndex;
+  const activeIndex = highlightedIndex;
 
   const handleToggleChange = (val: string) => {
     if (val === 'monthly' && !isPro) {
@@ -248,24 +253,27 @@ export default function FocusActivityCard({
           <View style={styles.barsRow}>
             {currentData.map((item, idx) => {
               const isSelected = selectedBarIndex === idx;
+              const isHighlighted = idx === highlightedIndex;
               const focusM = item.focusMinutes || 0;
               const breakM = item.breakMinutes || 0;
               const totalM = focusM + breakM;
 
               const barColors: [string, string, ...string[]] = isDarkMode
-                ? isSelected
+                ? isHighlighted
                   ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
                   : totalM > 0
                   ? ['#3E4352', '#262A35', '#131620']
                   : ['#2D323F', '#131620']
                 : isSelected
                 ? ['#FFFFFF', 'rgba(255, 255, 255, 0.88)']
+                : isHighlighted
+                ? ['#FEF3C7', '#FDE68A']
                 : totalM > 0
                 ? ['rgba(255, 255, 255, 0.88)', 'rgba(255, 255, 255, 0.65)']
                 : ['rgba(255, 255, 255, 0.26)', 'rgba(255, 255, 255, 0.12)'];
 
               const barLocations: [number, number, ...number[]] = isDarkMode
-                ? isSelected
+                ? isHighlighted
                   ? [0, 0.45, 0.82, 1]
                   : totalM > 0
                   ? [0, 0.5, 1]

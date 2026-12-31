@@ -11,6 +11,9 @@ import type {
   PendingUnlockRequest,
   PickerMode,
   PickerResult,
+  ScreenTimeRange,
+  ScreenTimeReportViewProps,
+  ScreenTimeUsageDetails,
   SessionBlockingLog,
   StartSessionConfig,
   StrictnessLevel,
@@ -54,6 +57,8 @@ type NativeScreenTimeBlocker = {
   openAccessibilitySettings(): Promise<void>;
   getNativeBlockingState(): Promise<NativeBlockingState>;
   getInstalledAppsWithUsage(): Promise<AndroidInstalledApps>;
+  getScreenTimeUsageDetails(range: ScreenTimeRange): Promise<ScreenTimeUsageDetails>;
+  playSystemAlertSound?(): void;
   setAndroidBlocklist(packageNames: string[]): Promise<PickerResult>;
   setAndroidAllowlist(packageNames: string[]): Promise<PickerResult>;
   getAndroidBlocklist(): Promise<string[]>;
@@ -242,6 +247,22 @@ export const getInstalledAppsWithUsage = () =>
     'getInstalledAppsWithUsage'
   );
 
+export async function getScreenTimeUsageDetails(
+  range: ScreenTimeRange
+): Promise<ScreenTimeUsageDetails> {
+  const normalizedRange: ScreenTimeRange = range === '7d' ? '7d' : 'today';
+  if (Platform.OS !== 'android' || !AndroidNative) {
+    return {
+      hasPermission: false,
+      range: normalizedRange,
+      totalDurationMs: 0,
+      updatedAtMs: Date.now(),
+      apps: [],
+    };
+  }
+  return await AndroidNative.getScreenTimeUsageDetails(normalizedRange);
+}
+
 export const setAndroidBlocklist = (packageNames: string[]) =>
   call((m) => m.setAndroidBlocklist(packageNames), EMPTY_PICKER, AndroidNative, 'setAndroidBlocklist');
 
@@ -275,4 +296,19 @@ export function AppTokenLabelView({
     });
   }
   return createElement(NativeAppTokenLabelView, { tokenIndex, mode, size, showTitle, colorScheme, style: boxStyle });
+}
+
+// iOS only: embeds the DeviceActivityReport SwiftUI host view. Null on Android / Web.
+export const ScreenTimeReportView: ComponentType<ScreenTimeReportViewProps> | null =
+  Platform.OS === 'ios' && Native
+    ? requireNativeViewManager<ScreenTimeReportViewProps>('ScreenTimeBlocker', 'ScreenTimeReportView')
+    : null;
+
+export function playSystemAlertSound(): void {
+  if (Platform.OS !== 'ios' || !Native?.playSystemAlertSound) return;
+  try {
+    Native.playSystemAlertSound();
+  } catch {
+    // Non-fatal fallback
+  }
 }

@@ -51,8 +51,17 @@ export function getLocalYYYYMMDD(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function normalizeYYYYMMDD(value?: string | null): string | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : null;
+}
+
 export function formatShortDate(ymd: string): string {
-  const [y, m, d] = ymd.split('-').map(Number);
+  const normalized = normalizeYYYYMMDD(ymd);
+  if (!normalized) return ymd;
+  const [y, m, d] = normalized.split('-').map(Number);
   if (!y || !m || !d) return ymd;
   const date = new Date(y, m - 1, d);
   const weekday = date.toLocaleString('en-US', { weekday: 'short' });
@@ -61,7 +70,9 @@ export function formatShortDate(ymd: string): string {
 }
 
 function parseYYYYMMDD(ymd: string): Date {
-  const [y, m, d] = ymd.split('-').map(Number);
+  const normalized = normalizeYYYYMMDD(ymd);
+  if (!normalized) return new Date();
+  const [y, m, d] = normalized.split('-').map(Number);
   if (!y || !m || !d) return new Date();
   return new Date(y, m - 1, d);
 }
@@ -170,7 +181,7 @@ export default function TaskForm({
         setRemindersEnabled(!!editingTask.reminder_time);
 
         const todayStr = getLocalYYYYMMDD();
-        const taskDue = editingTask.due_date || todayStr;
+        const taskDue = normalizeYYYYMMDD(editingTask.due_date) || todayStr;
         setSelectedDate(taskDue);
         setDateMode(taskDue === todayStr ? 'today' : 'custom');
         setTempDate(parseYYYYMMDD(taskDue));
@@ -304,10 +315,16 @@ export default function TaskForm({
         }
       }
 
-      // Invalidate Task & Insights caches immediately so UI updates instantly
-      queryCache.invalidatePrefix(`user:${activeUserId}:tasks`);
+      // Update shared tasks cache immediately so Focus & Plan show changes in 0ms, then refresh
+      const tasksCacheKey = `user:${activeUserId}:tasks`;
+      const cachedList = queryCache.getSync<any[]>(tasksCacheKey);
+      if (Array.isArray(cachedList)) {
+        const nextCached = editingTask
+          ? cachedList.map((t) => (t.id === editingTask.id ? { ...t, ...payload } : t))
+          : [{ ...payload, created_at: new Date().toISOString() }, ...cachedList];
+        queryCache.setSync(tasksCacheKey, nextCached);
+      }
       queryCache.invalidatePrefix(`user:${activeUserId}:insights`);
-      queryCache.invalidatePrefix('user:');
 
       await Promise.resolve(onRefresh(true));
       onClose();

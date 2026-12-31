@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { DeviceEventEmitter, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { DeviceEventEmitter, LayoutChangeEvent, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
@@ -25,6 +25,10 @@ import { BLOCKING_HISTORY_UPDATED, loadBlockingHistory } from '../../src/service
 import { openPaywall } from '../../src/blocking/BlockingContext';
 import { AppIcon } from '../blocking/AppIcon';
 import { SegmentedToggle } from '../ui/SegmentedToggle';
+import { TactilePressable } from '../ui/TactilePressable';
+import ScreenTimeDetailsModal from './ScreenTimeDetailsModal';
+
+const IS_MOBILE = Platform.OS === 'android' || Platform.OS === 'ios';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RANGES = [7, 30] as const;
@@ -39,6 +43,7 @@ export default function DistractionsSection({ isDarkMode, isPro }: { isDarkMode:
   const [history, setHistory] = useState<BlockingSessionRecord[] | null>(null);
   const [range, setRange] = useState<(typeof RANGES)[number]>(7);
   const [cardSize, setCardSize] = useState({ width: 350, height: 112 });
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const handleCardLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -169,7 +174,12 @@ export default function DistractionsSection({ isDarkMode, isPro }: { isDarkMode:
       </Svg>
 
       <View style={styles.head}>
-        <Text style={[styles.title, { color: colors.title }]}>Distraction Block</Text>
+        <View style={styles.titleBlock}>
+          <Text style={[styles.title, { color: colors.title }]}>Distraction Block</Text>
+          <Text style={[styles.deviceNote, { color: colors.sub }]}>
+            Tracked privately on this device
+          </Text>
+        </View>
         <SegmentedToggle
           size="compact"
           isDarkMode={isDarkMode}
@@ -285,6 +295,42 @@ export default function DistractionsSection({ isDarkMode, isPro }: { isDarkMode:
           )}
         </>
       )}
+
+      {IS_MOBILE && (
+        <>
+          <TactilePressable
+            onPress={() => setDetailsOpen(true)}
+            accessibilityRole="button"
+            style={[
+              styles.moreDetailsBtn,
+              isDarkMode
+                ? {
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    borderColor: 'rgba(234, 179, 8, 0.36)',
+                  }
+                : {
+                    backgroundColor: '#FFFFFF',
+                    borderColor: 'rgba(255, 255, 255, 0.85)',
+                  },
+            ]}
+          >
+            <Text
+              style={[
+                styles.moreDetailsBtnText,
+                { color: isDarkMode ? '#FFFFFF' : '#121C2A' },
+              ]}
+            >
+              More Details
+            </Text>
+          </TactilePressable>
+
+          <ScreenTimeDetailsModal
+            visible={detailsOpen}
+            onClose={() => setDetailsOpen(false)}
+            isDarkMode={isDarkMode}
+          />
+        </>
+      )}
     </View>
   );
 }
@@ -304,8 +350,10 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 2,
   },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, gap: 10 },
+  titleBlock: { flex: 1 },
   title: { fontSize: 18, lineHeight: 24, fontWeight: '700' },
+  deviceNote: { fontSize: 12, lineHeight: 16, marginTop: 2 },
   toggle: { flexDirection: 'row', borderRadius: 12, padding: 3 },
   toggleItem: { borderRadius: 10, paddingHorizontal: 10, height: 30, justifyContent: 'center' },
   toggleLabel: { fontSize: 13, lineHeight: 16, fontWeight: '600' },
@@ -329,4 +377,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, paddingTop: 14, borderTopWidth: 1 },
+  moreDetailsBtn: {
+    borderRadius: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  moreDetailsBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
 });

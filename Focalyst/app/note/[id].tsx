@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
@@ -311,15 +312,11 @@ export default function NoteDetailScreen() {
         return;
       }
 
-      const { data: tasksData } = await supabase
-        .from('tasks')
-        .select('title, due_date, is_completed')
-        .eq('user_id', activeUserId)
-        .eq('is_completed', false);
+      const { tasks: tasksData } = await apiFetch<{ tasks: any[] }>('/api/tasks?status=open');
 
       if (Array.isArray(tasksData)) {
         const keys = tasksData
-          .filter((t) => (!t.due_date || t.due_date <= todayYMD) && t.title)
+          .filter((t) => (!t.due_date || String(t.due_date).slice(0, 10) <= todayYMD) && t.title)
           .map((t) => normalizeActionItemKey(String(t.title)))
           .filter(Boolean);
         setTodayTaskKeys(keys);
@@ -361,15 +358,12 @@ export default function NoteDetailScreen() {
         try {
           const localDraft = await AsyncStorage.getItem(draftKey);
           if (localDraft) {
-            const { error } = await supabase
-              .from('notes')
-              .update({ content: localDraft, updated_at: new Date().toISOString() })
-              .eq('id', id);
-            if (!error) {
-              await AsyncStorage.removeItem(draftKey);
-              setSaveStatus('saved');
-
-            }
+            await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ content: localDraft }),
+            });
+            await AsyncStorage.removeItem(draftKey);
+            setSaveStatus('saved');
           }
         } catch (e) {
           console.warn('Background sync failed:', e);
@@ -393,14 +387,9 @@ export default function NoteDetailScreen() {
       // Phase A: Check local draft first
       const localDraft = await AsyncStorage.getItem(draftKey);
 
-      // Phase B: Fetch from Supabase
-      const { data, error } = await supabase
-        .from('notes')
-        .select('*')
-        .eq('id', id)
-        .single();
+      // Phase B: Fetch from Azure PostgreSQL
+      const { note: data } = await apiFetch<{ note: Note }>(`/api/notes/${encodeURIComponent(String(id))}`);
 
-      if (error) throw error;
       if (data) {
         const fetched = data as Note;
         setNote(fetched);
@@ -435,19 +424,18 @@ export default function NoteDetailScreen() {
 
       // Phase C: Cloud Sync
       if (netState.isConnected) {
-        const { error } = await supabase
-          .from('notes')
-          .update({ content: htmlContent, updated_at: new Date().toISOString() })
-          .eq('id', id);
-
-        if (!error) {
+        try {
+          await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ content: htmlContent }),
+          });
           // Success — remove local draft, it's synced
           await AsyncStorage.removeItem(draftKey);
           setSaveStatus('saved');
-        } else {
+        } catch (syncErr: any) {
           // Cloud save failed, but local draft is safe
           setSaveStatus('offline');
-          console.warn('Cloud sync failed, draft saved locally:', error.message);
+          console.warn('Cloud sync failed, draft saved locally:', syncErr?.message);
         }
       } else {
         // No connection — data is safe in AsyncStorage
@@ -483,10 +471,10 @@ export default function NoteDetailScreen() {
           setSaveStatus('saving');
           const netState = await NetInfo.fetch();
           if (netState.isConnected) {
-            await supabase
-              .from('notes')
-              .update({ title: title.trim(), updated_at: new Date().toISOString() })
-              .eq('id', id);
+            await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ title: title.trim() }),
+            });
             setSaveStatus('saved');
           } else {
             setSaveStatus('offline');
@@ -534,25 +522,25 @@ export default function NoteDetailScreen() {
         }
       }
 
-      const now = new Date().toISOString();
       const payload = {
-        user_id: user.id,
         title: noteTitle.trim(),
         content: currentContent,
         is_favourite: isFavourite,
         note_type: note?.note_type || 'text',
-        updated_at: now,
+        source: 'native_ios',
       };
 
-      let query;
       if (id === 'new') {
-        query = supabase.from('notes').insert([{ ...payload, created_at: now }]);
+        await apiFetch('/api/notes', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
       } else {
-        query = supabase.from('notes').update(payload).eq('id', id);
+        await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
       }
-
-      const { error } = await query;
-      if (error) throw error;
 
       // Clear any local draft on successful manual save
       await AsyncStorage.removeItem(draftKey);
@@ -569,12 +557,12 @@ export default function NoteDetailScreen() {
     const nextVal = !isFavourite;
     setIsFavourite(nextVal);
     try {
-      await supabase
-        .from('notes')
-        .update({ is_favourite: nextVal })
-        .eq('id', id);
+      await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_favourite: nextVal }),
+      });
     } catch (e) {
-      console.warn('Could not sync favorite toggle with Supabase');
+      console.warn('Could not sync favorite toggle with Azure');
     }
   }
 
@@ -586,8 +574,7 @@ export default function NoteDetailScreen() {
         style: 'destructive',
         onPress: async () => {
           try {
-            const { error } = await supabase.from('notes').delete().eq('id', id);
-            if (error) throw error;
+            await apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, { method: 'DELETE' });
             // Also clear any local draft
             await AsyncStorage.removeItem(draftKey);
             router.back();
@@ -631,16 +618,13 @@ export default function NoteDetailScreen() {
       const nextSummary = result.summary || noteContent;
       const updatedAt = new Date().toISOString();
 
-      const { error } = await supabase
-        .from('notes')
-        .update({
+      await apiFetch(`/api/notes/${encodeURIComponent(String(note.id))}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
           title: nextTitle,
           content: nextSummary,
-          updated_at: updatedAt,
-        })
-        .eq('id', note.id);
-
-      if (error) throw error;
+        }),
+      });
 
       setNoteTitle(nextTitle);
       setNoteContent(nextSummary);
@@ -822,7 +806,6 @@ export default function NoteDetailScreen() {
 
     const payload = {
       id: Crypto.randomUUID(),
-      user_id: activeUserId,
       title: item.taskTitle,
       priority: 'medium',
       tags: [],
@@ -831,21 +814,14 @@ export default function NoteDetailScreen() {
       position: 0,
     };
 
-    const { error } = await supabase
-      .from('tasks')
-      .insert([payload])
-      .select()
-      .single();
+    const { task: created } = await apiFetch<{ task: any }>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
 
-    if (error) {
-      if (error.code === '42501' || error.message?.toLowerCase().includes('row-level security')) {
-        const cacheKey = `user:${activeUserId}:tasks`;
-        const existing = queryCache.getSync<any[]>(cacheKey) || [];
-        queryCache.setSync(cacheKey, [{ ...payload, created_at: new Date().toISOString() }, ...existing]);
-      } else {
-        throw error;
-      }
-    }
+    const cacheKey = `user:${activeUserId}:tasks`;
+    const existing = queryCache.getSync<any[]>(cacheKey) || [];
+    queryCache.setSync(cacheKey, [created || { ...payload, user_id: activeUserId, created_at: new Date().toISOString() }, ...existing]);
 
     queryCache.invalidatePrefix(`user:${activeUserId}:tasks`);
     queryCache.invalidatePrefix(`user:${activeUserId}:insights`);
@@ -999,9 +975,10 @@ export default function NoteDetailScreen() {
               value={noteTitle}
               onChangeText={(txt) => {
                 setNoteTitle(txt);
-                supabase.from('notes').update({ title: txt }).eq('id', id).then(
-                  ({ error }) => { if (error) console.warn('Auto-save failed:', error.message); }
-                );
+                void apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ title: txt }),
+                }).catch((err: any) => console.warn('Auto-save failed:', err?.message));
               }}
               placeholder="Voice Note Title"
               placeholderTextColor={isDarkMode ? '#8E95A9' : TEXT_MUTED}
@@ -1219,7 +1196,10 @@ export default function NoteDetailScreen() {
                 value={note?.transcript || ''}
                 onChangeText={(txt) => {
                   setNote(prev => prev ? { ...prev, transcript: txt } : null);
-                  supabase.from('notes').update({ transcript: txt, updated_at: new Date().toISOString() }).eq('id', id).then();
+                  void apiFetch(`/api/notes/${encodeURIComponent(String(id))}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ transcript: txt }),
+                  }).catch(() => {});
                 }}
                 placeholder="No transcript available. Tap to type or paste transcript..."
                 placeholderTextColor={isDarkMode ? '#8E95A9' : TEXT_MUTED}

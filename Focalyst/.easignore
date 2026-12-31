@@ -24,11 +24,13 @@ ios/.xcode.env.local
 *.pem
 *.mobileprovision
 
-# Noise
+# Noise & local debug screenshots
 .DS_Store
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+notes-screen-*.png
+duo-shots/
 
 # Local Expo modules: keep their android/ and ios/ sources, never their build output.
 modules/*/android/build/

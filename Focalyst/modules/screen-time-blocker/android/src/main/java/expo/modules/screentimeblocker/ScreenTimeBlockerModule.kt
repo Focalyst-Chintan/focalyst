@@ -5,10 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
@@ -18,6 +20,9 @@ import kotlin.math.roundToInt
 class ScreenTimeBlockerModule : Module() {
   companion object {
     private const val TAG = "ScreenTimeBlocker"
+    private val usageQueryExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "stb-usage-query").apply { isDaemon = true }
+    }
   }
 
   private val context: Context
@@ -98,6 +103,23 @@ class ScreenTimeBlockerModule : Module() {
 
     AsyncFunction("getInstalledAppsWithUsage") {
       AppUsageHelper.getInstalledAppsWithUsage(context)
+    }
+
+    AsyncFunction("getScreenTimeUsageDetails") { range: String, promise: Promise ->
+      val appCtx = appContext.reactContext?.applicationContext
+      if (appCtx == null) {
+        promise.reject("ERR_NO_CONTEXT", "React context is not available", null)
+        return@AsyncFunction
+      }
+      usageQueryExecutor.execute {
+        try {
+          val result = AppUsageHelper.getScreenTimeUsageDetails(appCtx, range)
+          promise.resolve(result)
+        } catch (e: Exception) {
+          Log.w(TAG, "getScreenTimeUsageDetails failed: ${e.message}", e)
+          promise.reject("ERR_USAGE_QUERY", e.message ?: "Failed to query screen time usage", e)
+        }
+      }
     }
 
     AsyncFunction("setAndroidBlocklist") { packageNames: List<String> ->

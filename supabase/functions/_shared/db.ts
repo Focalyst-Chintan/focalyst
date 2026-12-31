@@ -16,8 +16,14 @@ export type Level = "info" | "warn" | "error";
 
 // Stage names, durations, counts and errors only. Never prompts or secrets.
 export async function log(fn: string, level: Level, message: string, data?: Record<string, unknown>) {
-  console.log(`[${fn}] ${level}: ${message}`);
-  await db().from("blog_log").insert({ fn, level, message: message.slice(0, 1000), data: data ?? null });
+  const logMsg = `[${fn}] ${level}: ${message}${data ? ` ${JSON.stringify(data)}` : ''}`;
+  if (level === 'error') {
+    console.error(logMsg);
+  } else if (level === 'warn') {
+    console.warn(logMsg);
+  } else {
+    console.log(logMsg);
+  }
 }
 
 export interface BlogConfig {

@@ -1,5 +1,6 @@
 import { transcribeVoiceAudio } from '../src/services/openRouterService';
 import { supabase } from '../src/utils/supabase';
+import { apiFetch } from '../src/services/apiClient';
 
 export interface ProcessedVoiceNote {
   title: string;
@@ -88,16 +89,11 @@ export async function processTranscriptWithAI(
     const data = await res.json();
 
     // If an older server deployment created a note row when skipSave was not yet active,
-    // remove the temporary duplicate row so VoiceNoteRecorderModal's own insert remains canonical.
+    // remove the temporary duplicate row so VoiceNoteContext's own insert remains canonical.
     if (data?.note?.id) {
-      supabase
-        .from('notes')
-        .delete()
-        .eq('id', data.note.id)
-        .then(
-          () => {},
-          () => {}
-        );
+      void apiFetch(`/api/notes/${encodeURIComponent(String(data.note.id))}`, {
+        method: 'DELETE',
+      }).catch(() => {});
     }
 
     return {

@@ -9,6 +9,19 @@ import dynamic from 'next/dynamic'
 
 const ReactMarkdown = dynamic(() => import('react-markdown'), { ssr: false })
 
+let inFlightOverlayRefresh: Promise<any> | null = null;
+async function coalescedOverlayRefresh(supabase: any) {
+  if (inFlightOverlayRefresh) return inFlightOverlayRefresh;
+  inFlightOverlayRefresh = (async () => {
+    try {
+      return await supabase.auth.refreshSession();
+    } finally {
+      inFlightOverlayRefresh = null;
+    }
+  })();
+  return inFlightOverlayRefresh;
+}
+
 export function AIChatOverlay() {
     const { isChatOpen, closeChat, messages, addMessage, isTyping, setIsTyping } = useChat()
     const { refreshData } = usePlan()
@@ -89,14 +102,17 @@ export function AIChatOverlay() {
         if (isFreeUser) setMessagesUsed(prev => prev + 1) // optimistic count
 
         try {
-            // Forcefully retrieve a fresh session immediately before the fetch call
+            // Retrieve session without forcing refresh on null session
             let { data: { session } } = await supabase.auth.getSession()
             
-            // Attempt to refresh the session if access token is not immediately available
-            if (!session?.access_token) {
-                const { data: { session: refreshedSession } } = await supabase.auth.refreshSession()
-                if (refreshedSession) {
-                    session = refreshedSession
+            // Only refresh if existing session is expiring within 60 seconds
+            if (session?.expires_at) {
+                const expiresInSec = session.expires_at - Math.floor(Date.now() / 1000)
+                if (expiresInSec <= 60) {
+                    const { data: { session: refreshedSession } } = await coalescedOverlayRefresh(supabase)
+                    if (refreshedSession) {
+                        session = refreshedSession
+                    }
                 }
             }
 

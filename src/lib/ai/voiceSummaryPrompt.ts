@@ -12,7 +12,7 @@ STRUCTURED & USABLE FORMATTING ("summary"):
   - Use concise "### " section headings (e.g., \`### Key Points\`, \`### Status\`, \`### Ideas\`, \`### Action Items\`) chosen naturally to fit the content—never robotic boilerplate.
   - Structure lists, brainstormed ideas, study concepts, comparisons, and steps into clean flat \`- \` bullet points starting at column 0 (no leading spaces before \`- \`, no code fences).
   - Use **bold** lead-ins (\`- **Topic:** detail\`) whenever the note covers multiple points, study material, or action items.
-  - If the speaker mentions any tasks, reminders, deadlines, or things left to do, extract them into a crisp \`### Action Items\` bullet list at the bottom—only using tasks actually spoken.
+  - Only include \`### Action Items\` if the transcript actually implies a concrete next action—never invent vague filler tasks. When action items exist, every bullet under \`### Action Items\` MUST use \`- **Specific Action Title:** Brief detail.\` where the bold title before the colon is a standalone 2-to-5 word verb + object task title that makes complete sense on its own in a To-Do list (e.g., \`**Complete Video Editing:**\`, \`**Submit App to Stores:**\`, \`**Investigate Recording Bug:**\`). NEVER use generic or placeholder labels before the colon such as \`Next Step\`, \`Action\`, \`Action Item\`, \`Task\`, \`To-Do\`, \`Follow-up\`, \`Reminder\`, \`Step 1\`, or \`Item 1\`.
 
 ACCURACY & JSON SCHEMA:
 - ZERO HALLUCINATION RULE: ONLY use information actually present in the transcript. NEVER invent, assume, or add facts, names, examples, or topics that were not spoken.

@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/utils/supabase';
+import { apiFetch } from '../../src/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { useUser } from '../../src/utils/UserContext';
@@ -356,12 +357,7 @@ export default function NotesTab() {
       const freshNotes = await queryCache.fetchWithCache(
         cacheKey,
         async () => {
-          const { data, error } = await supabase
-            .from('notes')
-            .select('*')
-            .eq('user_id', targetUid)
-            .order('updated_at', { ascending: false });
-          if (error) throw error;
+          const { notes: data } = await apiFetch<{ notes: Note[] }>('/api/notes?limit=200');
           return (data || []) as Note[];
         },
         60_000,
@@ -406,29 +402,32 @@ export default function NotesTab() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
-      const { data, error } = await supabase
-        .from('notes')
-        .insert([{ title: trimmedTitle, user_id: user.id, note_type: 'text' }])
-        .select('id')
-        .single();
+      const { note: created } = await apiFetch<{ note: Note }>('/api/notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: trimmedTitle,
+          note_type: 'text',
+          source: 'native_ios',
+        }),
+      });
 
-      if (error) throw error;
-      if (data) {
+      if (created) {
         setShowNewNoteModal(false);
         setNewNoteTitle('');
-        const newNoteItem = {
-          id: data.id,
-          title: trimmedTitle,
+        const newNoteItem: Note = {
+          ...created,
+          id: created.id,
+          title: created.title || trimmedTitle,
           user_id: user.id,
-          note_type: 'text' as const,
-          is_favourite: false,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          content: '',
+          note_type: 'text',
+          is_favourite: Boolean(created.is_favourite),
+          created_at: created.created_at || new Date().toISOString(),
+          updated_at: created.updated_at || new Date().toISOString(),
+          content: created.content || '',
         };
         setNotes(prev => [newNoteItem, ...prev]);
         queryCache.setSync(`user:${user.id}:notes`, (prev: Note[] = []) => [newNoteItem, ...prev]);
-        router.push(`/note/${data.id}`);
+        router.push(`/note/${created.id}`);
       }
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Could not create new note');
@@ -448,8 +447,11 @@ export default function NotesTab() {
           if (userId) {
             queryCache.setSync(`user:${userId}:notes`, (prev: Note[] = []) => prev.filter(n => n.id !== id));
           }
-          const { error } = await supabase.from('notes').delete().eq('id', id);
-          if (error) fetchUserAndNotes();
+          try {
+            await apiFetch(`/api/notes?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+          } catch {
+            fetchUserAndNotes();
+          }
         },
       },
     ]);
@@ -464,8 +466,12 @@ export default function NotesTab() {
         prev.map(n => n.id === id ? { ...n, is_favourite: next } : n)
       );
     }
-    const { error } = await supabase.from('notes').update({ is_favourite: next }).eq('id', id);
-    if (error) {
+    try {
+      await apiFetch(`/api/notes/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_favourite: next }),
+      });
+    } catch {
       setNotes(prev => prev.map(n => n.id === id ? { ...n, is_favourite: current } : n));
       if (userId) {
         queryCache.setSync(`user:${userId}:notes`, (prev: Note[] = []) =>

@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { supabase } from '../src/utils/supabase';
+import { apiFetch } from '../src/services/apiClient';
 import { useUser } from '../src/utils/UserContext';
 import { isProPlan } from '../src/utils/plan';
 import { useColumnStyle } from '../src/layout/adaptive';
@@ -360,10 +361,21 @@ export default function PaywallScreen() {
                   ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
                   : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-              await supabase.from('users').update({
-                plan: newPlan,
-                plan_expires_at: planExpiry,
-              }).eq('id', user.id);
+              await apiFetch('/api/billing/iap-sync', {
+                method: 'POST',
+                body: JSON.stringify({
+                  plan: newPlan,
+                  plan_expires_at: planExpiry,
+                  billing_provider: Platform.OS === 'ios' ? 'apple_iap' : 'google_play',
+                }),
+              });
+
+              try {
+                await supabase.from('users').update({
+                  plan: newPlan,
+                  plan_expires_at: planExpiry,
+                }).eq('id', user.id);
+              } catch {}
 
               // Refresh global context so all screens see Pro status immediately
               await refreshProfile();
@@ -482,10 +494,21 @@ export default function PaywallScreen() {
                 ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
                 : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-            await supabase.from('users').update({
-              plan: restoredPlan,
-              plan_expires_at: planExpiry,
-            }).eq('id', user.id);
+            await apiFetch('/api/billing/iap-sync', {
+              method: 'POST',
+              body: JSON.stringify({
+                plan: restoredPlan,
+                plan_expires_at: planExpiry,
+                billing_provider: Platform.OS === 'ios' ? 'apple_iap' : 'google_play',
+              }),
+            });
+
+            try {
+              await supabase.from('users').update({
+                plan: restoredPlan,
+                plan_expires_at: planExpiry,
+              }).eq('id', user.id);
+            } catch {}
 
             await refreshProfile();
           }

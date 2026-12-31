@@ -1,16 +1,78 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, DeviceEventEmitter, Linking } from 'react-native';
+import { Alert, AppState, DeviceEventEmitter, Linking, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import { useRouter } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { processTranscriptWithAI, transcribeAudioUri } from '../../services/voiceNoteAI';
 import { supabase } from '../utils/supabase';
 import { useUser } from '../utils/UserContext';
-import { mutateWithOfflineQueue } from './outageResilienceService';
+import { apiFetch } from './apiClient';
+import { queryCache } from '../utils/queryCache';
 import {
   consumePendingVoiceNoteIntent,
   subscribeVoiceNoteIntent,
   type VoiceNoteIntent,
 } from './voiceNoteIntent';
+
+const PENDING_VOICE_NOTES_KEY = 'focalyst:pending_voice_notes_v1';
+
+interface PendingVoiceNoteDraft {
+  id: string;
+  userId: string;
+  title: string;
+  content: string;
+  transcript: string;
+  note_type: 'voice';
+  is_favourite: boolean;
+  duration_seconds: number;
+  source: string;
+  createdAt: string;
+}
+
+async function readPendingVoiceNoteDrafts(): Promise<PendingVoiceNoteDraft[]> {
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_VOICE_NOTES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function upsertPendingVoiceNoteDraft(draft: PendingVoiceNoteDraft): Promise<void> {
+  try {
+    const existing = await readPendingVoiceNoteDrafts();
+    const idx = existing.findIndex((d) => d.id === draft.id);
+    const next = idx >= 0 ? existing.map((d) => (d.id === draft.id ? draft : d)) : [draft, ...existing];
+    await AsyncStorage.setItem(PENDING_VOICE_NOTES_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.warn('[VoiceNote] Failed to persist local backup draft:', err);
+  }
+}
+
+async function removePendingVoiceNoteDraft(draftId: string): Promise<void> {
+  try {
+    const existing = await readPendingVoiceNoteDrafts();
+    const next = existing.filter((d) => d.id !== draftId);
+    if (next.length === 0) {
+      await AsyncStorage.removeItem(PENDING_VOICE_NOTES_KEY);
+    } else {
+      await AsyncStorage.setItem(PENDING_VOICE_NOTES_KEY, JSON.stringify(next));
+    }
+  } catch {}
+}
+
+function prependNoteToQueryCache(uid: string, savedNote: any) {
+  if (!uid || !savedNote?.id) return;
+  const cacheKey = `user:${uid}:notes`;
+  const existing = queryCache.getSync<any[]>(cacheKey);
+  if (Array.isArray(existing)) {
+    const filtered = existing.filter((n) => String(n?.id) !== String(savedNote.id));
+    queryCache.setSync(cacheKey, [savedNote, ...filtered]);
+  }
+}
 
 const WAVEFORM_BUFFER_SIZE = 38;
 export const INITIAL_WAVEFORM_SAMPLES = Array.from({ length: WAVEFORM_BUFFER_SIZE }, () => 0.08);
@@ -83,6 +145,52 @@ export function VoiceNoteProvider({ children }: { children: React.ReactNode }) {
   const sessionIdRef = useRef<string | null>(null);
   const fallbackPhaseRef = useRef(0);
   const lastHandledIntentIdRef = useRef<number | null>(null);
+  const isSyncingPendingRef = useRef(false);
+
+  const syncPendingVoiceNotes = useCallback(async () => {
+    if (isSyncingPendingRef.current) return;
+    isSyncingPendingRef.current = true;
+    try {
+      const drafts = await readPendingVoiceNoteDrafts();
+      if (drafts.length === 0) return;
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const activeUid = sessionData?.session?.user?.id || userId;
+      if (!activeUid) return;
+
+      let syncedAny = false;
+      for (const draft of drafts) {
+        if (draft.userId && draft.userId !== activeUid) continue;
+        try {
+          const res = await apiFetch<{ note: any }>('/api/notes', {
+            method: 'POST',
+            body: JSON.stringify({
+              id: draft.id,
+              title: draft.title,
+              content: draft.content,
+              transcript: draft.transcript,
+              note_type: 'voice',
+              is_favourite: false,
+              duration_seconds: draft.duration_seconds,
+              source: draft.source,
+            }),
+          });
+          if (res?.note?.id) {
+            await removePendingVoiceNoteDraft(draft.id);
+            prependNoteToQueryCache(activeUid, res.note);
+            syncedAny = true;
+          }
+        } catch {
+          // Leave draft in AsyncStorage for next retry
+        }
+      }
+      if (syncedAny) {
+        DeviceEventEmitter.emit('refreshNotes');
+      }
+    } finally {
+      isSyncingPendingRef.current = false;
+    }
+  }, [userId]);
 
   const getElapsedMs = useCallback((atMs: number = Date.now()): number => {
     if (!recordingStartedAtMsRef.current) return 0;
@@ -173,88 +281,111 @@ export function VoiceNoteProvider({ children }: { children: React.ReactNode }) {
       }
 
       setLiveTranscript(fullRawTranscript);
+
+      let finalUserId = userId;
+      if (!finalUserId) {
+        try {
+          const { data: userData } = await supabase.auth.getUser();
+          finalUserId = userData?.user?.id || '';
+        } catch {}
+      }
+
+      const draftId = Crypto.randomUUID();
+      const defaultTitle = `Voice Note — ${new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`;
+      const source = Platform.OS === 'ios' ? 'native_ios' : 'native_android';
+
+      // Crash-safe backup BEFORE any AI or DB network call
+      const initialDraft: PendingVoiceNoteDraft = {
+        id: draftId,
+        userId: finalUserId,
+        title: defaultTitle,
+        content: fullRawTranscript,
+        transcript: fullRawTranscript,
+        note_type: 'voice',
+        is_favourite: false,
+        duration_seconds: capturedDurationSec,
+        source,
+        createdAt: new Date().toISOString(),
+      };
+      await upsertPendingVoiceNoteDraft(initialDraft);
+
       setStatusMessage('Generating structured summary...');
 
       let processed = {
-        title: 'Voice Note',
+        title: defaultTitle,
         cleanedTranscript: fullRawTranscript,
         summary: fullRawTranscript,
       };
 
-      let summarizationFailureReason: string | undefined;
       try {
         const aiResult = await processTranscriptWithAI(fullRawTranscript);
-        processed = aiResult;
-        summarizationFailureReason = aiResult.summarizationError;
+        processed = {
+          title: aiResult.title && aiResult.title !== 'Voice Note' ? aiResult.title : defaultTitle,
+          cleanedTranscript: aiResult.cleanedTranscript || fullRawTranscript,
+          summary: aiResult.summary || aiResult.cleanedTranscript || fullRawTranscript,
+        };
+        await upsertPendingVoiceNoteDraft({
+          ...initialDraft,
+          title: processed.title,
+          content: processed.summary,
+          transcript: processed.cleanedTranscript,
+        });
       } catch (aiErr: any) {
         console.warn('[VoiceNote] AI summarization failed, saving raw transcript directly:', aiErr);
-        summarizationFailureReason = aiErr?.message || 'Could not reach AI summarization service.';
-      }
-
-      if (summarizationFailureReason) {
-        Alert.alert(
-          'AI Summary Unavailable',
-          `Saved your transcript, but AI summarization failed: ${summarizationFailureReason}`
-        );
-      }
-
-      let finalUserId = userId;
-      if (!finalUserId) {
-        const { data: userData } = await supabase.auth.getUser();
-        finalUserId = userData?.user?.id || '';
       }
 
       const notePayload = {
-        user_id: finalUserId,
-        title: processed.title || 'Voice Note',
+        id: draftId,
+        title: processed.title || defaultTitle,
         content: processed.summary || processed.cleanedTranscript,
         transcript: processed.cleanedTranscript || fullRawTranscript,
-        note_type: 'voice',
+        note_type: 'voice' as const,
         is_favourite: false,
         duration_seconds: capturedDurationSec,
-        updated_at: new Date().toISOString(),
+        source,
       };
 
       let savedNote: any = null;
       try {
-        const { data, error } = await supabase
-          .from('notes')
-          .insert([notePayload])
-          .select()
-          .single();
-
-        if (error) throw error;
-        savedNote = data;
-      } catch (insertErr: any) {
-        if (
-          insertErr?.status >= 500 ||
-          insertErr?.message?.includes('FetchError') ||
-          insertErr?.message?.includes('Network') ||
-          insertErr?.message?.includes('timeout') ||
-          insertErr?.message?.includes('Failed to fetch')
-        ) {
-          const offlineNote = {
-            ...notePayload,
-            id: `offline_${Date.now()}`,
-            created_at: new Date().toISOString(),
-          };
-          await mutateWithOfflineQueue(
-            { table: 'notes', action: 'insert', payload: notePayload },
-            'notes',
-            (existing) => [offlineNote, ...(Array.isArray(existing) ? existing : [])]
-          );
-          savedNote = offlineNote;
-        } else {
-          throw insertErr;
+        const res = await apiFetch<{ note: any }>('/api/notes', {
+          method: 'POST',
+          body: JSON.stringify(notePayload),
+        });
+        savedNote = res?.note;
+        if (!savedNote?.id) {
+          throw new Error('Server did not return a saved note.');
         }
+      } catch (saveErr: any) {
+        console.warn('[VoiceNote] Server save failed, keeping local backup:', saveErr?.message);
+        await cleanupSession();
+        setVisible(false);
+        Alert.alert(
+          'Saved locally',
+          "Couldn't reach the server right now. Your voice note is safely backed up on this device and will sync automatically when connection returns.",
+          [
+            {
+              text: 'Retry Now',
+              onPress: () => {
+                void syncPendingVoiceNotes();
+              },
+            },
+            { text: 'OK', style: 'cancel' },
+          ]
+        );
+        return;
       }
+
+      // Only remove local backup once Azure confirms savedNote.id
+      await removePendingVoiceNoteDraft(draftId);
+      prependNoteToQueryCache(finalUserId, savedNote);
 
       await cleanupSession();
       setVisible(false);
       DeviceEventEmitter.emit('refreshNotes');
-      if (savedNote?.id) {
-        router.push(`/note/${savedNote.id}` as any);
-      }
+      router.push(`/note/${savedNote.id}` as any);
     } catch (err: any) {
       console.warn('Voice Note Save Warning:', err?.message);
       await cleanupSession();
@@ -455,15 +586,25 @@ export function VoiceNoteProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(interval);
   }, [getElapsedMs, isPaused, isProcessing, isRecording, stopAndSaveRecording]);
 
+  // Auto-sync any pending local voice note backups on mount & when returning to foreground
+  useEffect(() => {
+    if (userId) {
+      void syncPendingVoiceNotes();
+    }
+  }, [userId, syncPendingVoiceNotes]);
+
   // Sync timer immediately upon returning to foreground; never stop/pause on background.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && isRecordingRef.current) {
-        setSeconds(Math.floor(getElapsedMs() / 1000));
+      if (nextState === 'active') {
+        if (isRecordingRef.current) {
+          setSeconds(Math.floor(getElapsedMs() / 1000));
+        }
+        void syncPendingVoiceNotes();
       }
     });
     return () => sub.remove();
-  }, [getElapsedMs]);
+  }, [getElapsedMs, syncPendingVoiceNotes]);
 
   // Real-time studio waveform sampler while modal is visible and recording.
   useEffect(() => {

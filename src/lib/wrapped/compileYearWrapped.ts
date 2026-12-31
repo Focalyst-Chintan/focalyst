@@ -175,6 +175,15 @@ export function zonedLocalTimeToUtc(
   return new Date(finalMs);
 }
 
+export function getActiveWrappedYear(now: Date = new Date()): number {
+  const month = now.getMonth();
+  const day = now.getDate();
+  if (month === 0 && day <= 5) {
+    return now.getFullYear() - 1;
+  }
+  return now.getFullYear();
+}
+
 export function getWrappedWindow(year: number, timezone?: string | null): {
   timezone: string;
   unlockAt: Date;

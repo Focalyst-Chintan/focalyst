@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import { completeJSON } from '@/lib/ai/providers';
+import { VOICE_SUMMARY_SYSTEM_PROMPT } from '@/lib/ai/voiceSummaryPrompt';
 import { uploadVoiceNoteBlob, getVoiceNoteReadSasUrl } from '@/lib/server/azure-storage';
 import { insertVoiceNote, getVoiceNotesByUser } from '@/lib/server/azure-db';
 import { transcribeAudioVoice } from '@/lib/server/azure-speech';
@@ -17,22 +18,6 @@ export async function OPTIONS(req: NextRequest) {
     headers: corsHeaders(req),
   });
 }
-
-const VOICE_SUMMARY_SYSTEM_PROMPT = `You are a precise voice note editor and summarizer inside the Focalyst app.
-You will receive a raw speech-to-text transcript spoken by the user.
-
-STRICT RULES:
-1. ONLY use the information actually present in the user's transcript. NEVER invent, assume, or add any external topics, brand names, or examples that the user did not speak.
-2. "cleanedTranscript": Fix obvious speech-to-text grammar, punctuation, and homophone errors while strictly preserving the user's exact meaning and words.
-3. "title": Generate a concise, accurate 3-to-6 word title based strictly on what the user talked about.
-4. "summary": Write a concise summary of the user's note using standard paragraphs and simple "- " bullet points starting at column 0.
-
-Respond ONLY in valid JSON format:
-{
-  "title": "Concise Note Title",
-  "cleanedTranscript": "Corrected transcript...",
-  "summary": "Summary of the spoken note..."
-}`;
 
 export async function GET(req: NextRequest) {
   const cors = corsHeaders(req);

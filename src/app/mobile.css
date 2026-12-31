@@ -454,6 +454,110 @@
     border-color: transparent;
     color: #FFFFFF;
   }
+
+  .notes-filter-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 12px 20px 16px; }
+  .notes-filter-capsules { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 6px; overflow-x: auto; }
+  .notes-filter-pill.m-pill { flex: 0 0 auto; min-height: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9999px; background: var(--m-surface); color: var(--ink-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
+  .notes-filter-pill.m-pill[aria-pressed="true"] { border-color: transparent; background: var(--m-grad-primary); color: #fff; }
+  .notes-view-toggle { display: flex; flex: 0 0 32px; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--m-surface); color: var(--ink-2); cursor: pointer; }
+  .notes-view-toggle:hover { opacity: .8; }
+
+  .folder-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .folder-card {
+    position: relative;
+    min-width: 0;
+    aspect-ratio: .92;
+    isolation: isolate;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .folder-card-hit {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: transform 180ms ease-out;
+  }
+  .folder-card-hit:active { transform: scale(.98); }
+  .folder-card-back {
+    position: absolute;
+    inset: 0;
+    border-radius: 18px;
+    background: #E2E8F0;
+    transition: background 180ms ease-out;
+  }
+  .folder-card-paper {
+    position: absolute;
+    top: 15%;
+    left: 10px;
+    right: 10px;
+    height: 39%;
+    overflow: hidden;
+    padding: 9px 8px 0;
+    border: 1px solid #E2E8F0;
+    border-bottom: 0;
+    border-radius: 10px 10px 0 0;
+    background: #fff;
+    color: #64748B;
+    font-size: 9px;
+    line-height: 1.35;
+    transition: background 180ms ease-out, color 180ms ease-out;
+  }
+  .folder-card-paper > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+  .folder-card-pocket {
+    position: absolute;
+    inset: 30% 0 0;
+    display: flex;
+    flex-direction: column;
+    padding: 18% 12px 12px;
+    color: #0F172A;
+    transition: color 180ms ease-out;
+  }
+  .folder-card-pocket-shape { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 -1px 0 #fff); }
+  .folder-light-fill, .folder-dark-fill { opacity: 1; }
+  .folder-active-fill, .folder-dark-active-fill { opacity: 0; transition: opacity 180ms ease-out; }
+  .folder-dark-fill, .folder-dark-active-fill { display: none; }
+  .folder-card-top { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 3px; }
+  .folder-card-badge { display: inline-flex; align-items: center; gap: 3px; min-width: 0; border-radius: 999px; padding: 4px 7px; background: #DBEAFE; color: #2563EB; font-size: 9px; line-height: 1; font-weight: 600; }
+  .folder-card.is-voice .folder-card-badge { background: #FFE4E6; color: #E11D48; }
+  .folder-card-actions { display: flex; align-items: center; gap: 1px; }
+  .folder-card-action { display: inline-flex; width: 25px; height: 25px; align-items: center; justify-content: center; border-radius: 7px; color: #64748B; cursor: pointer; }
+  .folder-card-action { border: 0; padding: 0; background: transparent; }
+  .folder-card-action.is-favourite { color: #EF4444; }
+  .folder-card-title { display: -webkit-box; overflow: hidden; margin-top: 10px; color: inherit; font-size: 14px; font-weight: 600; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .folder-card-date { margin-top: auto; padding-top: 4px; color: #64748B; font-size: 11px; line-height: 1.2; }
+  .dark .folder-card-back, [data-theme="dark"] .folder-card-back { background: #0B0E14; }
+  .dark .folder-card-paper, [data-theme="dark"] .folder-card-paper { border-color: rgba(255,255,255,.08); background: #1E2536; color: #94A3B8; }
+  .dark .folder-card-pocket-shape, [data-theme="dark"] .folder-card-pocket-shape { filter: drop-shadow(0 -1px 0 rgba(255,255,255,.10)); }
+  .dark .folder-light-fill, [data-theme="dark"] .folder-light-fill { display: none; }
+  .dark .folder-dark-fill, [data-theme="dark"] .folder-dark-fill { display: block; }
+  .dark .folder-active-fill, [data-theme="dark"] .folder-active-fill { display: none; }
+  .dark .folder-dark-active-fill, [data-theme="dark"] .folder-dark-active-fill { display: block; }
+  .dark .folder-card-pocket, [data-theme="dark"] .folder-card-pocket { color: #F8FAFC; }
+  .dark .folder-card-date, [data-theme="dark"] .folder-card-date { color: #94A3B8; }
+  .folder-card.is-active .folder-card-back { background: #2563EB; }
+  .folder-card.is-active .folder-active-fill, .folder-card.is-active .folder-dark-active-fill { opacity: 1; }
+  .folder-card.is-active .folder-card-paper, .dark .folder-card.is-active .folder-card-paper, [data-theme="dark"] .folder-card.is-active .folder-card-paper { background: #fff; color: #334155; }
+  .folder-card.is-active .folder-card-pocket, .folder-card.is-active .folder-card-date, .folder-card.is-active .folder-card-action { color: #fff; }
+  .dark .folder-card.is-active .folder-card-back, [data-theme="dark"] .folder-card.is-active .folder-card-back { background: #1E40AF; }
+  .dark .folder-card.is-active .folder-card-paper, [data-theme="dark"] .folder-card.is-active .folder-card-paper { background: #EFF6FF; color: #1E293B; }
+  @media (prefers-reduced-motion: reduce) { .folder-card-hit, .folder-card-back, .folder-card-paper, .folder-card-pocket, .folder-active-fill, .folder-dark-active-fill { transition-duration: 0ms; } }
+  @media (max-width: 768px) {
+    .notes-filter-row { display: flex !important; align-items: center !important; gap: 6px !important; width: 100% !important; }
+    .notes-filter-capsules { display: flex !important; flex: 1 1 auto !important; gap: 6px !important; overflow-x: auto !important; }
+    .notes-filter-pill { flex-shrink: 0 !important; padding: 5px 10px !important; font-size: 12px !important; white-space: nowrap !important; }
+    .notes-view-toggle { display: flex !important; flex-shrink: 0 !important; width: 32px !important; height: 32px !important; margin-left: auto !important; }
+    .folder-card-grid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; padding-bottom: 100px !important; }
+  }
   @supports not (background: color-mix(in srgb, red 10%, transparent)) {
     .m-chip { background: var(--m-surface-strong); border-color: var(--line-strong); }
     .m-btn-danger { background: var(--m-surface-strong); }

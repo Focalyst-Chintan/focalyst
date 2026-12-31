@@ -90,11 +90,19 @@ export async function ensureFocusCompleteChannel(): Promise<void> {
   }
 }
 
+const IOS_PERMISSION_REQUEST = {
+  ios: {
+    allowAlert: true,
+    allowBadge: true,
+    allowSound: true,
+  },
+} as const;
+
 async function ensureFocusNotificationPermission(): Promise<boolean> {
   try {
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     if (existingStatus === 'granted') return true;
-    const { status } = await Notifications.requestPermissionsAsync();
+    const { status } = await Notifications.requestPermissionsAsync(IOS_PERMISSION_REQUEST);
     return status === 'granted';
   } catch {
     return false;
@@ -136,7 +144,7 @@ export function useNotifications(): UseNotificationsReturn {
       let finalStatus = existingStatus;
 
       if (existingStatus !== 'granted') {
-        const { status } = await Notifications.requestPermissionsAsync();
+        const { status } = await Notifications.requestPermissionsAsync(IOS_PERMISSION_REQUEST);
         finalStatus = status;
       }
 
@@ -283,7 +291,7 @@ export function useNotifications(): UseNotificationsReturn {
           content: {
             title,
             body,
-            sound: 'default',
+            sound: Platform.OS === 'ios' ? true : 'default',
             data: { type },
           },
           trigger: {
@@ -321,11 +329,18 @@ export function useNotifications(): UseNotificationsReturn {
           : 'Nice work! Your focus block is done. Time for a breather.';
         const type = isBreak ? 'break_complete' : 'focus_complete';
 
+        if (Platform.OS === 'ios') {
+          const { playSystemAlertSound } = require('../../modules/screen-time-blocker');
+          playSystemAlertSound();
+        }
+
         await Notifications.scheduleNotificationAsync({
           content: {
             title,
             body,
-            sound: 'default',
+            // Foreground iOS sound is played natively via AudioServicesPlaySystemSound(1007)
+            // above so iOS 26 foreground banner presentation never swallows or double-rings it.
+            sound: Platform.OS === 'ios' ? false : 'default',
             data: { type },
             ...(Platform.OS === 'android' ? { channelId: FOCUS_COMPLETE_CHANNEL_ID } : {}),
           },

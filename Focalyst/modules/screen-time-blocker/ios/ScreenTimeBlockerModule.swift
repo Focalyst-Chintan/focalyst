@@ -3,6 +3,7 @@ import FamilyControls
 import ManagedSettings
 import DeviceActivity
 import UserNotifications
+import AudioToolbox
 
 struct SessionPhaseRecord: Record {
   @Field var type: String = "focus"
@@ -294,6 +295,10 @@ public class ScreenTimeBlockerModule: Module {
       SharedStorage.clearLog()
     }
 
+    Function("playSystemAlertSound") {
+      AudioServicesPlaySystemSound(1007)
+    }
+
     // MARK: Views
 
     View(AppTokenLabelView.self) {
@@ -311,6 +316,18 @@ public class ScreenTimeBlockerModule: Module {
       }
       Prop("colorScheme") { (view: AppTokenLabelView, scheme: String?) in
         view.setColorScheme(scheme)
+      }
+    }
+
+    View(ScreenTimeReportView.self) {
+      Prop("range") { (view: ScreenTimeReportView, range: String) in
+        view.setRange(range)
+      }
+      Prop("isDarkMode") { (view: ScreenTimeReportView, isDarkMode: Bool) in
+        view.setIsDarkMode(isDarkMode)
+      }
+      Prop("refreshNonce") { (view: ScreenTimeReportView, nonce: Int) in
+        view.setRefreshNonce(nonce)
       }
     }
   }

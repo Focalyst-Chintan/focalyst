@@ -16,16 +16,16 @@ Deno.serve(async (req) => {
   try {
     const geminiKey = Deno.env.get("GEMINI_API_KEY");
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
 
-    if (!geminiKey || !supabaseUrl || !supabaseServiceKey) {
+    if (!geminiKey || !supabaseUrl || !supabaseAnonKey) {
       return new Response(
         JSON.stringify({ error: "Missing server environment configuration" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // 1. Authenticate user from JWT token
+    // 1. Authenticate user from JWT token using ANON key + incoming Authorization header (RLS enforced)
     const authHeader = req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return new Response(
@@ -33,11 +33,13 @@ Deno.serve(async (req) => {
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-    const token = authHeader.replace("Bearer ", "");
-    
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-    
+
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+
     if (authError || !user) {
       return new Response(
         JSON.stringify({ error: "Unauthorized: Session expired or invalid" }),
@@ -45,8 +47,9 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Parse request body
-    const { messages, tab_context } = await req.json();
+    // Parse request body (never accept user_id from request body)
+    const body = await req.json();
+    const { messages, tab_context } = body ?? {};
     if (!messages || !Array.isArray(messages)) {
       return new Response(
         JSON.stringify({ error: "Messages array is required" }),
@@ -292,7 +295,9 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
 
     // Check for Function Call
     if (part?.functionCall) {
-      const { name, args } = part.functionCall;
+      const { name, args: rawArgs } = part.functionCall;
+      // Never accept user_id from LLM tool arguments
+      const { user_id: _ignoredUserId, userId: _ignoredUid, ...args } = (rawArgs && typeof rawArgs === "object") ? rawArgs : {};
       console.log(`Executing SDK tool: ${name} with args:`, args);
 
       let toolResult: any = null;
@@ -315,6 +320,7 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
                 priority: "medium"
               })
               .select()
+              .eq("user_id", user.id)
               .single();
 
             if (error) throw error;
@@ -333,6 +339,7 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
               is_active: true,
             })
             .select()
+            .eq("user_id", user.id)
             .single();
 
           if (error) throw error;
@@ -385,6 +392,7 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
               repeat_mode: repeatValue,
             })
             .select()
+            .eq("user_id", user.id)
             .single();
 
           if (error) throw error;
@@ -401,6 +409,7 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
               is_active: true,
             })
             .select()
+            .eq("user_id", user.id)
             .single();
 
           if (error) throw error;
@@ -410,6 +419,7 @@ ${notesContext ? `Relevant user notes context (cite document titles if used):\n$
           const { data, error } = await supabase
             .from('habits')
             .select('name, current_streak, longest_streak, frequency')
+            .eq('user_id', user.id)
             .ilike('name', `%${args.habit_name}%`)
             .single();
 

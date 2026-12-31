@@ -6,6 +6,7 @@ import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer } from 'recharts'
 import { Lock } from 'lucide-react'
 import { hmText } from '@/components/mobile/charts/format'
 import { useReducedMotion } from '@/components/mobile/hooks'
+import { localDateStr } from '@/lib/utils/date'
 
 interface DailyData {
     day: string;
@@ -23,17 +24,20 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
         setMounted(true)
     }, [])
 
-    // UI only: strictly the single tapped bar; null when nothing is selected
+    // UI only: strictly the single tapped bar for breakdown; highlightedIndex defaults to today
     const [selected, setSelected] = useState<number | null>(null)
     const reduced = useReducedMotion()
-    const sel = selected
-    const selDay = sel !== null ? data[sel] : null
+    const todayStr = localDateStr(new Date())
+    const rawTodayIdx = data.findIndex((d) => d.date && localDateStr(new Date(d.date)) === todayStr)
+    const todayIndex: number | null = rawTodayIdx >= 0 ? rawTodayIdx : data.length > 0 ? data.length - 1 : null
+    const highlightedIndex = selected !== null ? selected : todayIndex
+    const selDay = selected !== null ? data[selected] : null
 
     // Display only: stacked segment shapes. The top segment gets rounded corners;
     // a day with nothing gets a 6px stub instead of an empty capsule (spec 8.2).
     const segment = (kind: 'focus' | 'break') => function Segment(props: unknown) {
         const { x, y, width, height, payload, index } = props as { x: number; y: number; width: number; height: number; payload: DailyData; index: number }
-        const isSel = index === sel
+        const isSel = index === highlightedIndex
         const total = (payload.focus || 0) + (payload.break || 0)
         if (kind === 'focus' && total === 0) {
             return <rect x={x} y={y - 6} width={width} height={6} rx={3} fill="var(--m-surface-strong)" />

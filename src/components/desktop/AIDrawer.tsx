@@ -16,6 +16,19 @@ interface AIDrawerProps {
   onClose: () => void;
 }
 
+let inFlightDrawerRefresh: Promise<any> | null = null;
+async function coalescedDrawerRefresh(supabase: any) {
+  if (inFlightDrawerRefresh) return inFlightDrawerRefresh;
+  inFlightDrawerRefresh = (async () => {
+    try {
+      return await supabase.auth.refreshSession();
+    } finally {
+      inFlightDrawerRefresh = null;
+    }
+  })();
+  return inFlightDrawerRefresh;
+}
+
 export function AIDrawer({ open, onClose }: AIDrawerProps) {
   const { user, profile, plan, refreshUserProfile } = useAuth();
   const { refreshData } = usePlan();
@@ -143,10 +156,13 @@ export function AIDrawer({ open, onClose }: AIDrawerProps) {
 
     try {
       let { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        const { data: { session: refreshedSession } } = await supabase.auth.refreshSession();
-        if (refreshedSession) {
-          session = refreshedSession;
+      if (session?.expires_at) {
+        const expiresInSec = session.expires_at - Math.floor(Date.now() / 1000);
+        if (expiresInSec <= 60) {
+          const { data: { session: refreshedSession } } = await coalescedDrawerRefresh(supabase);
+          if (refreshedSession) {
+            session = refreshedSession;
+          }
         }
       }
 

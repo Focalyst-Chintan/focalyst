@@ -380,21 +380,19 @@ export async function logEvent(
   details?: any,
   level: 'info' | 'warn' | 'error' = 'info'
 ): Promise<void> {
-  try {
-    const p = getPool();
-    const data = {
-      ...(details || {}),
-      jobId: jobId || undefined,
-      stage: stage || undefined,
-      durationMs: durationMs || undefined,
-    };
-    await p.query(
-      `INSERT INTO public.blog_log (fn, level, message, data)
-       VALUES ($1, $2, $3, $4)`,
-      [fn, level, `${fn}${stage ? ':' + stage : ''}`, JSON.stringify(data)]
-    );
-  } catch (err: any) {
-    console.error('Failed to log event to blog_log:', err.message);
+  const data = {
+    ...(details || {}),
+    jobId: jobId || undefined,
+    stage: stage || undefined,
+    durationMs: durationMs || undefined,
+  };
+  const logMsg = `[${fn}${stage ? ':' + stage : ''}] ${level.toUpperCase()}: ${JSON.stringify(data)}`;
+  if (level === 'error') {
+    console.error(logMsg);
+  } else if (level === 'warn') {
+    console.warn(logMsg);
+  } else {
+    console.log(logMsg);
   }
 }
 
