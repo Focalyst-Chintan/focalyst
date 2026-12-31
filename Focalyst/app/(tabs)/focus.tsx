@@ -221,6 +221,7 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
   selectedTaskRef.current = selectedTask;
   const timerRef = useRef<any>(null);
   const sessionStartedAtRef = useRef<string>(new Date().toISOString());
+  const phaseStartedAtRef = useRef<string>(new Date().toISOString());
   const pomodoroNotifIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const loggedMinutesRef = useRef<number>(0);
@@ -451,6 +452,7 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
       const endTimeMs = now + safeDurationSec * 1000;
 
       // Synchronously update refs BEFORE React state updates
+      phaseStartedAtRef.current = new Date(now).toISOString();
       endTimeMsRef.current = endTimeMs;
       timeLeftRef.current = safeDurationSec;
       activeViewRef.current = view;
@@ -486,6 +488,7 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
       const now = Date.now();
 
       sessionStartedAtRef.current = new Date().toISOString();
+      phaseStartedAtRef.current = sessionStartedAtRef.current;
       sessionIdRef.current = `${userId || 'user'}_${now}`;
       loggedMinutesRef.current = 0;
       sessionCompletedRef.current = false;
@@ -598,6 +601,7 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
       if (!sessionIdRef.current) {
         sessionIdRef.current = `${userId || 'user'}_${saved.startTimeMs || Date.now()}`;
         sessionStartedAtRef.current = new Date(saved.startTimeMs || Date.now()).toISOString();
+        phaseStartedAtRef.current = sessionStartedAtRef.current;
       }
 
       if (saved.isPaused) {
@@ -689,6 +693,7 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
           if (!sessionIdRef.current) {
             sessionIdRef.current = `${userId || 'user'}_${Date.now()}`;
             sessionStartedAtRef.current = new Date().toISOString();
+            phaseStartedAtRef.current = sessionStartedAtRef.current;
           }
           setActiveView(targetView);
           setTimeLeft(remainingSecs);
@@ -1101,18 +1106,21 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
       if (!uid) return;
 
       const logEntryId = `${sessionIdRef.current || uid}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const calculatedBreakMinutes =
-        explicitBreakMinutes > 0
-          ? explicitBreakMinutes
-          : wasCompleted
-          ? Math.round(breakDuration / 60)
+      const clampedFocus = Math.max(0, Math.min(1440, Math.round(elapsedMinutes)));
+      // Separated-phase contract: focus rows always send break_minutes: 0; break rows send focus_minutes: 0.
+      const clampedBreak =
+        clampedFocus === 0 && explicitBreakMinutes > 0
+          ? Math.max(0, Math.min(480, Math.round(explicitBreakMinutes)))
           : 0;
 
       const linkedTaskId = selectedTaskRef.current?.id ?? null;
-      const clampedFocus = Math.max(0, Math.min(1440, Math.round(elapsedMinutes)));
-      const clampedBreak = Math.max(0, Math.min(480, Math.round(calculatedBreakMinutes)));
       const clampedPlanned = Math.max(0, Math.min(100, Math.round(totalSets)));
       const clampedCompleted = Math.max(0, Math.min(100, Math.round(setsCompleted)));
+      const phaseStartedAt = phaseStartedAtRef.current || sessionStartedAtRef.current || new Date().toISOString();
+      const phaseStartDate = new Date(phaseStartedAt);
+      const localDate = Number.isFinite(phaseStartDate.getTime())
+        ? getLocalYMD(phaseStartDate)
+        : getLocalYMD();
 
       const sessionPayload = {
         task_id: linkedTaskId,
@@ -1121,9 +1129,9 @@ function mapRawTasksToFocusOptions(rawTasks: any[]): FocusTaskOption[] {
         sets_planned: clampedPlanned,
         sets_completed: clampedCompleted,
         was_completed: wasCompleted,
-        started_at: sessionStartedAtRef.current || new Date().toISOString(),
+        started_at: phaseStartedAt,
         completed_at: new Date().toISOString(),
-        local_date: getLocalYMD(),
+        local_date: localDate,
       };
 
       // /api/focus-sessions inserts pomodoro_sessions and atomically updates daily_focus_activity

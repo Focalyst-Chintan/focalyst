@@ -91,12 +91,8 @@ export default function FocusActivityCard({
   const currentData = chartView === 'weekly' ? weeklyData : monthlyData;
   const isMonth = chartView === 'monthly';
 
-  // Find index of today's bar
-  const todayIndex = currentData.findIndex((d) => d.isToday);
-  const fallbackTodayIndex = todayIndex >= 0 ? todayIndex : currentData.length - 1;
-
-  // Highlighted bar (selected bar if tapped, otherwise today's bar for accent color only)
-  const activeIndex = selectedBarIndex !== null ? selectedBarIndex : fallbackTodayIndex;
+  // Highlighted bar (strictly the tapped bar; null when nothing is selected)
+  const activeIndex = selectedBarIndex;
 
   const handleToggleChange = (val: string) => {
     if (val === 'monthly' && !isPro) {
@@ -252,10 +248,29 @@ export default function FocusActivityCard({
           <View style={styles.barsRow}>
             {currentData.map((item, idx) => {
               const isSelected = selectedBarIndex === idx;
-              const isActive = idx === activeIndex;
               const focusM = item.focusMinutes || 0;
               const breakM = item.breakMinutes || 0;
               const totalM = focusM + breakM;
+
+              const barColors: [string, string, ...string[]] = isDarkMode
+                ? isSelected
+                  ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
+                  : totalM > 0
+                  ? ['#3E4352', '#262A35', '#131620']
+                  : ['#2D323F', '#131620']
+                : isSelected
+                ? ['#FFFFFF', 'rgba(255, 255, 255, 0.88)']
+                : totalM > 0
+                ? ['rgba(255, 255, 255, 0.88)', 'rgba(255, 255, 255, 0.65)']
+                : ['rgba(255, 255, 255, 0.26)', 'rgba(255, 255, 255, 0.12)'];
+
+              const barLocations: [number, number, ...number[]] = isDarkMode
+                ? isSelected
+                  ? [0, 0.45, 0.82, 1]
+                  : totalM > 0
+                  ? [0, 0.5, 1]
+                  : [0, 1]
+                : [0, 1];
 
               const barBorderRadius = isMonth ? 3.5 : 9;
               const barWidth = isMonth ? 5.5 : 28;
@@ -271,7 +286,7 @@ export default function FocusActivityCard({
 
               return (
                 <TouchableOpacity
-                  key={`bar-col-${idx}`}
+                  key={`${chartView}-bar-col-${idx}`}
                   activeOpacity={0.8}
                   onPress={() => handleBarPress(idx)}
                   style={styles.barCol}
@@ -328,40 +343,9 @@ export default function FocusActivityCard({
 
                       {/* Single Seamless Continuous Bar */}
                       <LinearGradient
-                        colors={
-                          totalM === 0
-                            ? isSelected
-                              ? isDarkMode
-                                ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
-                                : ['#FFFFFF', 'rgba(255, 255, 255, 0.88)']
-                              : isActive
-                              ? isDarkMode
-                                ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
-                                : ['#FEF3C7', '#FDE68A']
-                              : isDarkMode
-                              ? ['#2D323F', '#131620']
-                              : ['rgba(255, 255, 255, 0.26)', 'rgba(255, 255, 255, 0.12)']
-                            : isSelected
-                            ? isDarkMode
-                              ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
-                              : ['#FFFFFF', 'rgba(255, 255, 255, 0.88)']
-                            : isActive
-                            ? isDarkMode
-                              ? ['#FF8A3D', '#FF5E14', '#4A200D', '#181B24']
-                              : ['#FEF3C7', '#FDE68A']
-                            : isDarkMode
-                            ? ['#3E4352', '#262A35', '#131620']
-                            : ['rgba(255, 255, 255, 0.88)', 'rgba(255, 255, 255, 0.65)']
-                        }
-                        locations={
-                          isDarkMode
-                            ? isActive
-                              ? [0, 0.45, 0.82, 1]
-                              : totalM > 0
-                              ? [0, 0.5, 1]
-                              : undefined
-                            : undefined
-                        }
+                        key={`${chartView}-grad-${idx}`}
+                        colors={barColors}
+                        locations={barLocations}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 0, y: 1 }}
                         style={styles.fullSegment}
@@ -392,7 +376,8 @@ export default function FocusActivityCard({
 
               if (isMonth) {
                 const day = item.dayNum || idx + 1;
-                const activeDay = (currentData[activeIndex]?.dayNum) || (activeIndex + 1);
+                const activeDay =
+                  activeIndex !== null ? currentData[activeIndex]?.dayNum || activeIndex + 1 : -1;
                 // Markers along baseline: 1, 5, 10, 15, 20, 25, 30 or active day
                 const isMilestone =
                   day === 1 ||
@@ -404,7 +389,7 @@ export default function FocusActivityCard({
                   day === currentData.length;
 
                 // Don't show adjacent milestone if right next to active day to prevent label crowding
-                const showMarker = isActive || (isMilestone && Math.abs(day - activeDay) > 1);
+                const showMarker = isActive || (isMilestone && (activeDay < 0 || Math.abs(day - activeDay) > 1));
 
                 return (
                   <View key={`lbl-col-${idx}`} style={styles.labelCol}>

@@ -2301,10 +2301,15 @@ export async function insertPomodoroSession(
 ): Promise<PomodoroSessionRecord> {
   return withUserDb(userId, async (client) => {
     const id = session.id || crypto.randomUUID();
-    const focusMins =
-      session.focus_minutes ??
-      session.duration_minutes ??
-      (session.duration_seconds !== undefined ? Math.round(Number(session.duration_seconds) / 60) : 25);
+    const focusMins = Math.max(
+      0,
+      Number(
+        session.focus_minutes ??
+          session.duration_minutes ??
+          (session.duration_seconds !== undefined ? Math.round(Number(session.duration_seconds) / 60) : 25)
+      ) || 0
+    );
+    const breakMins = Math.max(0, Number(session.break_minutes ?? 0) || 0);
     const startedAt = session.started_at || new Date().toISOString();
     const completedAt = session.completed_at || new Date().toISOString();
 
@@ -2360,7 +2365,9 @@ export async function insertPomodoroSession(
       throw new AzureOwnershipError('Session not found or access denied');
     }
 
-    if (session.was_completed !== false && focusMins > 0) {
+    const focusDelta = focusMins > 0 ? focusMins : 0;
+    const breakDelta = focusMins === 0 && breakMins > 0 ? breakMins : 0;
+    if (focusDelta > 0 || breakDelta > 0) {
       const activityDate =
         session.local_date && /^\d{4}-\d{2}-\d{2}$/.test(session.local_date)
           ? session.local_date
@@ -2369,12 +2376,13 @@ export async function insertPomodoroSession(
         `insert into public.daily_focus_activity (
           id, user_id, date, focus_time_minutes, break_time_minutes, created_at, updated_at
         ) values (
-          gen_random_uuid(), $1, $2, $3, 0, now(), now()
+          gen_random_uuid(), $1, $2, $3, $4, now(), now()
         )
         on conflict (user_id, date) do update set
           focus_time_minutes = coalesce(public.daily_focus_activity.focus_time_minutes, 0) + excluded.focus_time_minutes,
+          break_time_minutes = coalesce(public.daily_focus_activity.break_time_minutes, 0) + excluded.break_time_minutes,
           updated_at = now()`,
-        [userId, activityDate, focusMins]
+        [userId, activityDate, focusDelta, breakDelta]
       );
     }
 

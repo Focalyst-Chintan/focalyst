@@ -150,6 +150,7 @@ export async function recordFocusSession(s: FocusSession, isRetry = false): Prom
         started_at: new Date(s.startedAt).toISOString(),
         completed_at: new Date().toISOString(),
         was_completed: true,
+        local_date: day,
         task_id: s.taskId || null,
       }),
     });
@@ -186,6 +187,50 @@ export async function recordFocusSession(s: FocusSession, isRetry = false): Prom
     } else {
       showFocusToast(`Couldn't save focus time: ${msg}. Please check your connection.`, 'error');
     }
+  } finally {
+    inFlight.delete(s.id);
+  }
+}
+
+export async function recordBreakSession(s: {
+  id: string;
+  startedAt: number;
+  minutes: number;
+}): Promise<void> {
+  const breakMins = Math.max(0, Math.min(480, Math.round(s.minutes)));
+  if (breakMins < 1 || inFlight.has(s.id)) return;
+  try {
+    if (localStorage.getItem(KEY(s.id))) return;
+  } catch {}
+  inFlight.add(s.id);
+
+  try {
+    const day = localDateStr(new Date(s.startedAt));
+    await apiFetch('/api/focus-sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        focus_minutes: 0,
+        break_minutes: breakMins,
+        sets_planned: 1,
+        sets_completed: 0,
+        started_at: new Date(s.startedAt).toISOString(),
+        completed_at: new Date().toISOString(),
+        was_completed: false,
+        local_date: day,
+      }),
+    });
+
+    try {
+      localStorage.setItem(KEY(s.id), '1');
+    } catch {}
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fx:focus-updated'));
+      window.dispatchEvent(new CustomEvent('focalyst:focus-updated'));
+      emitDataChanged('focus');
+    }
+  } catch (err) {
+    console.error("Couldn't save break time:", err);
   } finally {
     inFlight.delete(s.id);
   }

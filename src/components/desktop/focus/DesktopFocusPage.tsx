@@ -28,7 +28,7 @@ import { useAuth } from '@/context/AuthContext';
 import { usePlan } from '@/context/PlanContext';
 import { localDateStr, parseYMDToLocalNoon } from '@/lib/utils/date';
 import { getLevelFromXp } from '@/lib/xp/levels';
-import { recordFocusSession, reconcileDailyFocus } from '@/lib/focus/recordFocusSession';
+import { recordFocusSession, recordBreakSession, reconcileDailyFocus } from '@/lib/focus/recordFocusSession';
 import { onDataChanged, emitDataChanged } from '@/lib/events';
 import { useFocusStats } from '@/hooks/useFocusStats';
 import { useData } from '@/lib/data/useData';
@@ -437,6 +437,14 @@ export function DesktopFocusPage() {
       }
     } else {
       playBreakCompleteChime();
+      const completedBreakMins = phase === 'long_break' ? longBreakMins : shortBreakMins;
+      if (completedBreakMins >= 1) {
+        void recordBreakSession({
+          id: `${currentSessionIdRef.current}_break`,
+          startedAt: sessionStartTimeRef.current || Date.now() - completedBreakMins * 60_000,
+          minutes: completedBreakMins,
+        });
+      }
       if (phase === 'long_break') {
         setCurrentSet(1);
       } else {
@@ -525,6 +533,14 @@ export function DesktopFocusPage() {
       }
     } else {
       playBreakCompleteChime();
+      const completedBreakMins = phase === 'long_break' ? longBreakMins : shortBreakMins;
+      if (completedBreakMins >= 1) {
+        void recordBreakSession({
+          id: `${currentSessionIdRef.current}_break`,
+          startedAt: sessionStartTimeRef.current || Date.now() - completedBreakMins * 60_000,
+          minutes: completedBreakMins,
+        });
+      }
       if (phase === 'long_break') {
         setCurrentSet(1);
       } else {

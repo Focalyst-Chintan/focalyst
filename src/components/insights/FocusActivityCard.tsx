@@ -23,11 +23,11 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
         setMounted(true)
     }, [])
 
-    // UI only: the tapped bar; defaults to the last day (today)
+    // UI only: strictly the single tapped bar; null when nothing is selected
     const [selected, setSelected] = useState<number | null>(null)
     const reduced = useReducedMotion()
-    const sel = selected ?? data.length - 1
-    const selDay = data[sel]
+    const sel = selected
+    const selDay = sel !== null ? data[sel] : null
 
     // Display only: stacked segment shapes. The top segment gets rounded corners;
     // a day with nothing gets a 6px stub instead of an empty capsule (spec 8.2).
@@ -65,7 +65,10 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
                     <button
                         role="tab"
                         aria-selected={view === 'weekly'}
-                        onClick={() => setView('weekly')}
+                        onClick={() => {
+                            setSelected(null)
+                            setView('weekly')
+                        }}
                         className="m-seg-btn !text-[13px] !px-3"
                     >
                         {t('insights.weekly')}
@@ -75,7 +78,10 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
                         aria-selected={view === 'monthly'}
                         aria-disabled={!isPaid}
                         onClick={() => {
-                            if (isPaid) setView('monthly')
+                            if (isPaid) {
+                                setSelected(null)
+                                setView('monthly')
+                            }
                         }}
                         className={`m-seg-btn !text-[13px] !px-3 inline-flex items-center gap-1 ${!isPaid ? 'opacity-60' : ''}`}
                     >
@@ -123,7 +129,7 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
                                 dataKey="focus"
                                 stackId="a"
                                 shape={segment('focus')}
-                                onClick={(_, index) => setSelected(index)}
+                                onClick={(_, index) => setSelected((prev) => (prev === index ? null : index))}
                                 isAnimationActive={!reduced}
                                 animationDuration={350}
                                 animationEasing="ease-out"
@@ -132,7 +138,7 @@ export function FocusActivityCard({ data, isPaid }: { data: DailyData[], isPaid:
                                 dataKey="break"
                                 stackId="a"
                                 shape={segment('break')}
-                                onClick={(_, index) => setSelected(index)}
+                                onClick={(_, index) => setSelected((prev) => (prev === index ? null : index))}
                                 isAnimationActive={!reduced}
                                 animationDuration={350}
                                 animationEasing="ease-out"
