@@ -1,9 +1,13 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { AppState, AppStateStatus, DeviceEventEmitter } from 'react-native';
+import { AppState, AppStateStatus, DeviceEventEmitter, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, getCoalescedSession } from './supabase';
 import { queryCache } from './queryCache';
 import { isProPlan } from './plan';
+import {
+  LAST_IAP_SYNC_KEY,
+  maybeSyncIapEntitlementOnStartup,
+} from './iapStartupSync';
 import { BLOCKING_HISTORY_UPDATED } from '../services/blockingTelemetrySync';
 import {
   clearWidgetsOnSignOut,
@@ -16,6 +20,7 @@ export interface UserProfile {
   full_name: string | null;
   plan: string;
   plan_expires_at: string | null;
+  billing_provider?: string | null;
   isPro: boolean;
   ai_message_count: number;
   last_message_date: string | null;
@@ -56,6 +61,7 @@ const USER_SCOPED_KEY_PREFIXES = [
   '@focalyst_pomodoro_session_v1',
   '@focalyst_widget_completed_task_ids',
   '@focalyst_calendar_events_widget_v1',
+  LAST_IAP_SYNC_KEY,
 ];
 
 const UserContext = createContext<UserContextType | undefined>(undefined);
@@ -141,7 +147,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     try {
       const queryPromise = supabase
         .from('users')
-        .select('id, email, full_name, plan, plan_expires_at, ai_message_count, last_message_date, onboarding_done, total_xp, current_level, current_title')
+        .select('id, email, full_name, plan, plan_expires_at, billing_provider, ai_message_count, last_message_date, onboarding_done, total_xp, current_level, current_title')
         .eq('id', userId)
         .maybeSingle();
 
@@ -168,6 +174,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           full_name: data.full_name,
           plan: rawPlan,
           plan_expires_at: data.plan_expires_at || null,
+          billing_provider: data.billing_provider || null,
           isPro: isPlanActive,
           ai_message_count: data.ai_message_count || 0,
           last_message_date: data.last_message_date || null,
@@ -184,6 +191,39 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         if (activeUser) {
           void persistBootSnapshot(activeUser, uProfile);
         }
+
+        // Silent background IAP self-healing for expired/near-expiry or Google Play subscriptions
+        void maybeSyncIapEntitlementOnStartup({
+          id: uProfile.id,
+          plan: uProfile.plan,
+          plan_expires_at: uProfile.plan_expires_at,
+          billing_provider: uProfile.billing_provider,
+        }).then((healed) => {
+          if (!healed || userRef.current?.id !== uProfile.id) return;
+          const current = profileRef.current;
+          if (!current || current.id !== uProfile.id) return;
+          const healedProfile: UserProfile = {
+            ...current,
+            plan: healed.plan,
+            plan_expires_at: healed.plan_expires_at,
+            billing_provider:
+              current.billing_provider ||
+              (Platform.OS === 'android' ? 'google_play' : 'apple_iap'),
+            isPro: isProPlan(healed.plan, healed.plan_expires_at),
+          };
+          profileRef.current = healedProfile;
+          lastFetchedProfileRef.current = {
+            userId: uProfile.id,
+            profile: healedProfile,
+            lastFetchedAt: Date.now(),
+          };
+          setProfile(healedProfile);
+          const latestUser = userRef.current;
+          if (latestUser) {
+            void persistBootSnapshot(latestUser, healedProfile);
+          }
+        });
+
         return uProfile;
       } else {
         shouldRetry = retryAttempt === 0;

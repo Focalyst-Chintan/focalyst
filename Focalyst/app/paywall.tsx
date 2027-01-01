@@ -18,6 +18,12 @@ import { supabase } from '../src/utils/supabase';
 import { apiFetch } from '../src/services/apiClient';
 import { useUser } from '../src/utils/UserContext';
 import { isProPlan } from '../src/utils/plan';
+import {
+  LAST_IAP_SYNC_KEY,
+  pickBestFocalystPurchase,
+  setPaywallIapActive,
+} from '../src/utils/iapStartupSync';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useColumnStyle } from '../src/layout/adaptive';
 import {
   initConnection,
@@ -236,7 +242,7 @@ function formatMonthlyEquivalent(yearlyPrice: StorePriceInfo, indiaFallback: boo
 
 export default function PaywallScreen() {
   const router = useRouter();
-  const { refreshProfile } = useUser();
+  const { user: authUser, refreshProfile } = useUser();
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
   const insets = useSafeAreaInsets();
   // Wide displays: one centred column, so price, button and legal stay together in one block.
@@ -309,6 +315,7 @@ export default function PaywallScreen() {
   useEffect(() => {
     let purchaseUpdateSub: { remove: () => void } | undefined;
     let purchaseErrorSub: { remove: () => void } | undefined;
+    setPaywallIapActive(true);
 
     const initializeIap = async () => {
       try {
@@ -361,23 +368,27 @@ export default function PaywallScreen() {
                   ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
                   : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
+              const purchaseToken =
+                purchase.purchaseToken ??
+                (purchase as Purchase & { transactionId?: string | null }).transactionId ??
+                null;
+              const billingProvider = Platform.OS === 'android' ? 'google_play' : 'apple_iap';
+
               await apiFetch('/api/billing/iap-sync', {
                 method: 'POST',
                 body: JSON.stringify({
                   plan: newPlan,
                   plan_expires_at: planExpiry,
-                  billing_provider: Platform.OS === 'ios' ? 'apple_iap' : 'google_play',
+                  billing_provider: billingProvider,
+                  platform: Platform.OS,
+                  productId: purchase.productId,
+                  purchaseToken,
                 }),
               });
 
-              try {
-                await supabase.from('users').update({
-                  plan: newPlan,
-                  plan_expires_at: planExpiry,
-                }).eq('id', user.id);
-              } catch {}
+              await AsyncStorage.setItem(LAST_IAP_SYNC_KEY, String(Date.now())).catch(() => undefined);
 
-              // Refresh global context so all screens see Pro status immediately
+              // Refresh global context so all screens see authoritative Pro status immediately
               await refreshProfile();
             }
 
@@ -410,6 +421,7 @@ export default function PaywallScreen() {
     initializeIap();
 
     return () => {
+      setPaywallIapActive(false);
       purchaseUpdateSub?.remove();
       purchaseErrorSub?.remove();
       endConnection().catch(() => undefined);
@@ -429,30 +441,48 @@ export default function PaywallScreen() {
     }
 
     try {
+      let currentUserId: string | undefined = authUser?.id;
+      if (!currentUserId) {
+        try {
+          const { data } = await supabase.auth.getUser();
+          currentUserId = data.user?.id;
+        } catch {}
+      }
+      const isUuid =
+        typeof currentUserId === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentUserId);
+      const obfuscatedAccountFields = currentUserId ? { obfuscatedAccountId: currentUserId } : {};
+
       let googleRequest: any;
       if (sku === LIFETIME_SKU) {
         googleRequest = {
           productId: 'online.focalyst.lifetime',
           purchaseOptionId: 'pro-lifetime-base',
           skus: ['online.focalyst.lifetime'],
+          ...obfuscatedAccountFields,
         };
       } else if (sku === YEARLY_SKU) {
         googleRequest = {
           productId: 'online.focalyst.yearly',
           basePlanId: 'pro-yearly-base',
           skus: ['online.focalyst.yearly'],
+          ...obfuscatedAccountFields,
         };
       } else {
         googleRequest = {
           productId: 'online.focalyst.monthly',
           basePlanId: 'pro-monthly-base',
           skus: ['online.focalyst.monthly'],
+          ...obfuscatedAccountFields,
         };
       }
 
       await requestPurchase({
         request: {
-          apple: { sku },
+          apple: {
+            sku,
+            ...(isUuid ? { appAccountToken: currentUserId } : {}),
+          },
           google: googleRequest,
         },
         type: sku === LIFETIME_SKU ? 'in-app' : 'subs',
@@ -476,39 +506,36 @@ export default function PaywallScreen() {
       let storeFound = false;
       try {
         const purchases = await getAvailablePurchases();
-        const hasProPurchase = purchases.some((purchase) =>
-          [MONTHLY_SKU, YEARLY_SKU, LIFETIME_SKU, 'pro-monthly-base', 'pro-yearly-base', 'pro-lifetime-base'].includes(purchase.productId)
-        );
+        const bestMatch = pickBestFocalystPurchase(Array.isArray(purchases) ? purchases : []);
 
-        if (hasProPurchase) {
-          storeFound = true;
-          // Determine best plan from available purchases
+        if (bestMatch) {
           const { data: { user } } = await supabase.auth.getUser();
           if (user) {
-            let restoredPlan = 'pro_monthly';
-            if (purchases.some(p => p.productId === LIFETIME_SKU || p.productId === 'pro-lifetime-base')) restoredPlan = 'lifetime';
-            else if (purchases.some(p => p.productId === YEARLY_SKU || p.productId === 'pro-yearly-base')) restoredPlan = 'pro_yearly';
-
+            const restoredPlan = bestMatch.plan;
             const planExpiry = restoredPlan === 'lifetime' ? null
               : restoredPlan === 'pro_yearly'
                 ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
                 : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-            await apiFetch('/api/billing/iap-sync', {
+            const billingProvider = Platform.OS === 'android' ? 'google_play' : 'apple_iap';
+            const syncRes = await apiFetch<{
+              ok?: boolean;
+              plan?: string;
+              plan_expires_at?: string | null;
+            }>('/api/billing/iap-sync', {
               method: 'POST',
               body: JSON.stringify({
                 plan: restoredPlan,
                 plan_expires_at: planExpiry,
-                billing_provider: Platform.OS === 'ios' ? 'apple_iap' : 'google_play',
+                billing_provider: billingProvider,
+                platform: Platform.OS,
+                productId: bestMatch.purchase.productId,
+                purchaseToken: bestMatch.purchaseToken,
               }),
             });
 
-            try {
-              await supabase.from('users').update({
-                plan: restoredPlan,
-                plan_expires_at: planExpiry,
-              }).eq('id', user.id);
-            } catch {}
+            await AsyncStorage.setItem(LAST_IAP_SYNC_KEY, String(Date.now())).catch(() => undefined);
+            storeFound = isProPlan(syncRes?.plan ?? restoredPlan, syncRes?.plan_expires_at ?? planExpiry);
 
             await refreshProfile();
           }
