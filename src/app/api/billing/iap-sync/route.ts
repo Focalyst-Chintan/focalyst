@@ -2,6 +2,7 @@ import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, originAllowed, corsHeaders } from '@/lib/server/auth';
 import { syncUserBillingToAzure } from '@/lib/server/azure-db';
+import { createAdminClient } from '@/lib/supabase-admin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,7 +43,8 @@ export async function POST(req: NextRequest) {
             ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
             : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-    const provider = typeof body?.billing_provider === 'string' ? body.billing_provider : 'iap';
+    const rawProvider = typeof body?.billing_provider === 'string' ? body.billing_provider.trim() : '';
+    const provider = rawProvider || 'iap';
 
     await syncUserBillingToAzure(auth.user.id, {
       plan,
@@ -51,12 +53,21 @@ export async function POST(req: NextRequest) {
     });
 
     try {
-      await auth.supabase
+      const supabaseAdmin = createAdminClient();
+      const { error: sbErr } = await supabaseAdmin
         .from('users')
-        .update({ plan, plan_expires_at: planExpiresAt })
+        .update({
+          plan,
+          plan_expires_at: planExpiresAt,
+          billing_provider: provider,
+        })
         .eq('id', auth.user.id);
-    } catch {
-      // Best-effort legacy mirror
+
+      if (sbErr) {
+        console.error('[billing:iap-sync] Supabase admin update error:', sbErr);
+      }
+    } catch (sbCatchErr: any) {
+      console.error('[billing:iap-sync] Supabase admin mirror error:', sbCatchErr?.message || sbCatchErr);
     }
 
     return NextResponse.json({ ok: true, plan, plan_expires_at: planExpiresAt }, { headers: cors });
